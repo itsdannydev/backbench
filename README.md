@@ -5,7 +5,7 @@ One phone hosts; everyone else joins from the Android app or from **any web brow
 
 The first game is **Bingo**. More are on the way.
 
-**[⬇ Download the latest release](https://github.com/itsdannydev/backbench/releases/latest)**
+**[Download the latest release](https://github.com/itsdannydev/backbench/releases/latest)**
 
 ---
 
@@ -28,9 +28,9 @@ The first game is **Bingo**. More are on the way.
 
 | Device | Host a room | Join and play |
 |---|---|---|
-| **Android phone** (Android 7.0+) | ✅ App | ✅ App or browser |
-| **iPhone / iPad** | ❌ | ✅ Browser (Safari, Chrome, …) |
-| **Laptop / PC** (Windows, macOS, Linux) | ✅ With the [Python server](python-server/), or the Linux app | ✅ Browser |
+| **Android phone** (Android 7.0+) | ✓ App | ✓ App or browser |
+| **iPhone / iPad** | ✗ | ✓ Browser (Safari, Chrome, …) |
+| **Laptop / PC** (Windows, macOS, Linux) | ✓ With the [Python server](python-server/), or the Linux app | ✓ Browser |
 
 Everyone must be on the **same Wi-Fi network or the host's hotspot**. Internet access isn't needed.
 
@@ -38,11 +38,11 @@ Some features depend on where you play:
 
 | Feature | Android app | Browser |
 |---|---|---|
-| Rooms nearby (auto-discovery) | ✅ | ❌ Open the host's address instead |
-| Scan QR code | ✅ In the app | ✅ With the phone's camera app |
-| Share invite | ✅ Share menu with QR image | Copy invite to clipboard |
-| Buzz vibration | ✅ | Chrome on Android only; elsewhere the screen shakes |
-| In-app updates | ✅ | Not needed: the page always comes from the host |
+| Rooms nearby (auto-discovery) | ✓ | ✗ Open the host's address instead |
+| Scan QR code | ✓ In the app | ✓ With the phone's camera app |
+| Share invite | ✓ Share menu with QR image | Copy invite to clipboard |
+| Buzz vibration | ✓ | Chrome on Android only; elsewhere the screen shakes |
+| In-app updates | ✓ | Not needed: the page always comes from the host |
 
 ## How it works
 
