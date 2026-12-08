@@ -1,0 +1,277 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../host/android_bridge.dart';
+import '../ui/theme.dart' show toast;
+import 'api.dart';
+import 'models.dart';
+
+class Session {
+  final String base, code, token;
+  final bool hosted; // true if the room lives on this device's own server
+  const Session(this.base, this.code, this.token, this.hosted);
+
+  Map<String, dynamic> toJson() => {
+    'base': base,
+    'code': code,
+    'token': token,
+    'hosted': hosted,
+  };
+  static Session? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final base = j['base'], code = j['code'], token = j['token'];
+    if (base is! String || code is! String || token is! String) return null;
+    return Session(base, code, token, j['hosted'] == true);
+  }
+}
+
+enum Conn { none, on, bad }
+
+/// The in-room client: mirrors the JS in index.html (polling every second,
+/// session kept across restarts, two-tap number calling).
+class RoomController extends ChangeNotifier {
+  final SharedPreferences prefs;
+  RoomController(this.prefs);
+
+  Session? session;
+  BingoApi? _api;
+  GameState? state;
+  Conn conn = Conn.none;
+  int? selected;
+  bool overDismissed = false;
+  int buzzed = 0; // incremented each time someone buzzes me
+  DateTime _lastBuzzSent = DateTime(0);
+  bool busy = false;
+  Timer? _timer;
+  bool _inFlight = false;
+
+  // ------------------------------------------------------------- prefs
+  String get savedName => prefs.getString('bingo-name') ?? '';
+  set savedName(String v) => prefs.setString('bingo-name', v);
+  String get lastAddress => prefs.getString('bingo-last-addr') ?? '';
+  set lastAddress(String v) => prefs.setString('bingo-last-addr', v);
+
+  Session? loadSession() {
+    try {
+      return Session.fromJson(
+        jsonDecode(prefs.getString('bingo-session') ?? 'null'),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _saveSession(Session? s) => s == null
+      ? prefs.remove('bingo-session')
+      : prefs.setString('bingo-session', jsonEncode(s.toJson()));
+
+  // ------------------------------------------------------------- lifecycle
+  void resume(Session s) {
+    _setSession(s);
+    _startPolling();
+  }
+
+  void _setSession(Session s) {
+    _api?.close();
+    session = s;
+    _api = BingoApi(s.base);
+    _saveSession(s);
+  }
+
+  /// Create or join a room. Returns true on success.
+  Future<bool> enter(
+    String base,
+    String path,
+    Map<String, dynamic> body, {
+    bool hosted = false,
+  }) async {
+    if (busy) return false;
+    busy = true;
+    notifyListeners();
+    final api = BingoApi(base);
+    try {
+      final r = await api.post(path, body);
+      api.close();
+      _setSession(Session(base, '${r['code']}', '${r['token']}', hosted));
+      _startPolling();
+      return true;
+    } on ApiError catch (e) {
+      api.close();
+      toast(e.message);
+      return false;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void _startPolling() {
+    _timer?.cancel();
+    poll();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => poll());
+    notifyListeners();
+  }
+
+  Future<void> poll() async {
+    final s = session, api = _api;
+    if (s == null || api == null || _inFlight) return;
+    _inFlight = true;
+    try {
+      final j = await api.get(
+        '/api/state?code=${Uri.encodeQueryComponent(s.code)}'
+        '&token=${Uri.encodeQueryComponent(s.token)}',
+      );
+      if (session != s) return;
+      conn = Conn.on;
+      _render(GameState.fromJson(j));
+    } on ApiError catch (e) {
+      if (session != s) return;
+      if (e.status == 404 || e.status == 403) {
+        toast(e.message);
+        leaveLocal();
+      } else if (conn != Conn.bad) {
+        conn = Conn.bad;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Unexpected payload; treat as a connection hiccup.
+      if (session == s && conn != Conn.bad) {
+        conn = Conn.bad;
+        notifyListeners();
+      }
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  void _render(GameState st) {
+    final prev = state;
+    state = st;
+    if (st.phase == 'lobby') {
+      selected = null;
+      overDismissed = false;
+    }
+    if (selected != null && (st.called.contains(selected) || !st.myTurn)) {
+      selected = null;
+    }
+    final wasMyTurn =
+        prev != null && prev.phase == 'playing' && prev.turn == st.me;
+    if (st.myTurn && !wasMyTurn) HapticFeedback.heavyImpact();
+    if (prev != null && prev.isWaiting && !st.isWaiting) toast("You're in!");
+    if (prev != null && st.buzz > prev.buzz) {
+      buzzed += 1; // lets the screen shake
+      AndroidBridge.vibrate();
+      toast(
+        "👩‍🏫 Teacher's coming! ${st.buzzFrom ?? 'Someone'} says hurry up "
+        'and pick.',
+      );
+    }
+    // Tell the host when someone new asks to join.
+    if (st.isHost &&
+        prev != null &&
+        !prev.isWaiting &&
+        st.waiting.length > prev.waiting.length) {
+      HapticFeedback.mediumImpact();
+    }
+    notifyListeners();
+  }
+
+  /// POST an in-room action. Returns true on success.
+  Future<bool> act(String path, [Map<String, dynamic> extra = const {}]) async {
+    final s = session, api = _api;
+    if (s == null || api == null) return false;
+    try {
+      final j = await api.post(path, {
+        'code': s.code,
+        'token': s.token,
+        ...extra,
+      });
+      if (session != s) return false;
+      if (j['gone'] == true) {
+        leaveLocal();
+      } else {
+        conn = Conn.on;
+        _render(GameState.fromJson(j));
+      }
+      return true;
+    } on ApiError catch (e) {
+      toast(e.message);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------- game actions
+  void tapCell(int num) {
+    final st = state;
+    if (st == null || st.phase != 'playing') return;
+    if (st.called.contains(num)) return;
+    if (!st.myTurn) {
+      toast('Wait for your turn');
+      return;
+    }
+    if (selected == num) {
+      callSelected(); // second tap = call
+      return;
+    }
+    selected = num;
+    notifyListeners();
+  }
+
+  Future<void> callSelected() async {
+    final n = selected;
+    if (n == null) return;
+    selected = null;
+    notifyListeners();
+    await act('/api/call', {'num': n});
+  }
+
+  /// "Teacher's coming!": buzz the player whose turn it is.
+  Future<void> buzzCurrent() async {
+    if (DateTime.now().difference(_lastBuzzSent).inSeconds < 3) {
+      toast('Easy! Wait a moment before buzzing again.');
+      return;
+    }
+    _lastBuzzSent = DateTime.now();
+    if (await act('/api/buzz')) toast("👩‍🏫 Buzzed! Teacher's coming…");
+  }
+
+  void dismissResults() {
+    overDismissed = true;
+    notifyListeners();
+  }
+
+  void showResults() {
+    overDismissed = false;
+    notifyListeners();
+  }
+
+  Future<void> leave() async {
+    await act('/api/leave');
+    leaveLocal();
+  }
+
+  void leaveLocal() {
+    _timer?.cancel();
+    _timer = null;
+    _api?.close();
+    _api = null;
+    session = null;
+    state = null;
+    selected = null;
+    overDismissed = false;
+    conn = Conn.none;
+    _saveSession(null);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _api?.close();
+    super.dispose();
+  }
+}

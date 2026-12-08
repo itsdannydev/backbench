@@ -1,0 +1,11 @@
+# Python (python-server/)
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Flutter/Android ignores live in app/.gitignore and app/android/.gitignore
