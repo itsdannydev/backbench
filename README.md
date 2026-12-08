@@ -1,0 +1,97 @@
+# Backbench
+
+**Party games for friends in the same room. No internet, no accounts.**
+One phone hosts; everyone else joins from the Android app or from **any web browser** on the same Wi-Fi or hotspot.
+
+The first game is **Bingo**. More are on the way.
+
+**[⬇ Download the latest release](https://github.com/itsdannydev/backbench/releases/latest)**
+
+---
+
+## Features
+
+- **Offline multiplayer:** the host's phone runs the game server itself. A hotspot is all you need.
+- **Crossplay:** app players and browser players share the same rooms.
+- **Easy joining:** rooms nearby show up automatically, or scan a QR code, or open a link.
+- **Share invites:** send a QR code image and join link to WhatsApp or any other app.
+- **Host controls:** 3-digit room codes, a waiting room where the host accepts or declines players, and a 2–30 player limit.
+- **Game picker:** the host chooses the game from the lobby.
+- **Bingo:**
+  - grids from 5×5 to 10×10 with a custom word,
+  - a turn timer that auto-picks a number when time runs out,
+  - a *"Teacher's coming!"* buzz that vibrates the slow player's phone.
+- **Keeps running in the background:** hosting continues while the phone is locked, with a notification.
+- **In-app updates:** new versions download and install from GitHub Releases.
+
+## Compatibility
+
+| Device | Host a room | Join and play |
+|---|---|---|
+| **Android phone** (Android 7.0+) | ✅ App | ✅ App or browser |
+| **iPhone / iPad** | ❌ | ✅ Browser (Safari, Chrome, …) |
+| **Laptop / PC** (Windows, macOS, Linux) | ✅ With the [Python server](python-server/), or the Linux app | ✅ Browser |
+
+Everyone must be on the **same Wi-Fi network or the host's hotspot**. Internet access isn't needed.
+
+Some features depend on where you play:
+
+| Feature | Android app | Browser |
+|---|---|---|
+| Rooms nearby (auto-discovery) | ✅ | ❌ Open the host's address instead |
+| Scan QR code | ✅ In the app | ✅ With the phone's camera app |
+| Share invite | ✅ Share menu with QR image | Copy invite to clipboard |
+| Buzz vibration | ✅ | Chrome on Android only; elsewhere the screen shakes |
+| In-app updates | ✅ | Not needed: the page always comes from the host |
+
+## How it works
+
+```
+ Host phone (Backbench app)
+ ├─ HTTP game server ── serves the API and the web client (index.html)
+ ├─ UDP announcer ───── "Rooms nearby" discovery on the local network
+ └─ Flutter UI ──────── the host plays as a normal client
+
+ Other players
+ ├─ Backbench app ──┐
+ └─ Any browser ────┴─ poll the host's JSON API once a second
+```
+
+- **One API everywhere:** the app's Dart server, the standalone Python server and both clients all speak the same small JSON API (`/api/create`, `/api/join`, `/api/state`, `/api/call`, …). Any client works with any server.
+- **No background timers:** the server checks turn deadlines on each request. Because every client checks in once a second, timeouts resolve within about a second.
+- **Discovery:** hosts broadcast their open rooms over UDP. Apps listen and list them under "Rooms nearby".
+- **Updates:** the app reads `version.json` from the latest GitHub release, downloads the APK for the phone's processor type, checks its SHA-256, and hands it to Android's installer.
+
+## Project layout
+
+| Folder | What's inside |
+|---|---|
+| [`app/`](app/) | Flutter app (Android + Linux): game server, client UI, discovery, updater. See [`app/README.md`](app/README.md). |
+| [`python-server/`](python-server/) | Standalone server (Python 3, standard library only) plus the browser client. |
+| [`release-notes/`](release-notes/) | Notes for each GitHub release |
+
+## Build it yourself
+
+You need [Flutter](https://docs.flutter.dev/get-started/install) and the Android SDK.
+
+```bash
+cd app
+flutter pub get
+flutter test                      # game rules and screen tests
+flutter run                       # on a connected phone (debug)
+flutter run -d linux              # as a Linux desktop app
+```
+
+**Release APKs** are signed with a private key that isn't in this repo. To build your own, create a keystore and an `app/android/key.properties` (see the comments in `app/android/app/build.gradle.kts`). Then:
+
+```bash
+flutter build apk --release --split-per-abi   # one APK per processor type
+flutter build apk --release                   # universal APK
+python3 tool/make_release.py --notes "What changed"   # APKs + version.json for a GitHub release
+```
+
+**No app at all:** run `python3 python-server/server.py` on any computer, then open the address it prints in a browser.
+
+## Tech
+
+Flutter / Dart · Kotlin (Android platform code) · Python · vanilla HTML/CSS/JS · HTTP + JSON · UDP broadcast
