@@ -33,11 +33,45 @@ class _RoomScreenState extends State<RoomScreen> {
   int _n = 5;
   int _max = 10;
   int _turn = 10;
+  int _size = 3, _win = 3, _rounds = 2; // tic-tac-toe
   bool _dirty = false;
+  Timer? _applyTimer;
   int _urlIndex = 0;
+
+  int get _wordLen => _word.text.replaceAll(RegExp(r'\s'), '').runes.length;
+
+  /// Settings apply as soon as they change. Quick taps are batched, and a
+  /// Bingo grid/word change waits until the word fits the grid.
+  void _change(VoidCallback f) {
+    setState(() {
+      _dirty = true;
+      f();
+    });
+    _applyTimer?.cancel();
+    _applyTimer = Timer(const Duration(milliseconds: 400), _applySettings);
+  }
+
+  Future<void> _applySettings() async {
+    final st = room.state;
+    if (st == null || !st.isHost || st.phase != 'lobby') return;
+    final bingo = st.game == 'bingo';
+    final ttt = st.game == 'tictactoe';
+    final wordOk = _wordLen == _n;
+    final body = <String, dynamic>{
+      if (bingo && wordOk) ...{'n': _n, 'word': _word.text},
+      if (ttt) ...{'size': _size, 'win': _win, 'rounds': _rounds},
+      if (st.maxLimit > 2) 'max': _max.clamp(2, st.maxLimit),
+      'turn_time': _turn,
+    };
+    await room.act('/api/settings', body);
+    // Pick up the server's values again (also undoes a rejected change),
+    // unless the word is still being typed.
+    if (mounted && (!bingo || wordOk)) setState(() => _dirty = false);
+  }
 
   @override
   void dispose() {
+    _applyTimer?.cancel();
     _word.dispose();
     _wordFocus.dispose();
     super.dispose();
@@ -57,9 +91,14 @@ class _RoomScreenState extends State<RoomScreen> {
           if (st == null) return _connecting();
           if (st.isWaiting) return _waitingRoom(st);
           if (st.phase == 'lobby') return _lobby(st);
+          final Widget game = switch (st.game) {
+            'tictactoe' when st.ttt != null => _tttGame(st),
+            'bingo' || null => _game(st),
+            _ => _unknownGame(st),
+          };
           return Stack(
             children: [
-              _Shake(trigger: room.buzzed, child: _game(st)),
+              _Shake(trigger: room.buzzed, child: game),
               if (st.phase == 'over' && !room.overDismissed) _results(st),
             ],
           );
@@ -70,7 +109,13 @@ class _RoomScreenState extends State<RoomScreen> {
 
   Widget _header() => Row(
     children: [
-      const Expanded(child: Logo()),
+      Expanded(
+        // BINGO inside Bingo rooms, the app name everywhere else.
+        child: switch (room.state?.game) {
+          'bingo' => const Logo(),
+          _ => const BrandLogo(),
+        },
+      ),
       AnimatedOpacity(
         opacity: room.conn == Conn.none ? 0 : 1,
         duration: const Duration(milliseconds: 200),
@@ -86,6 +131,20 @@ class _RoomScreenState extends State<RoomScreen> {
           ),
         ),
       ),
+      if (room.state?.isHost == true && !room.state!.isWaiting) ...[
+        const SizedBox(width: 2),
+        _RequestsBell(state: room.state!, room: room),
+      ],
+      if (room.state != null) ...[
+        const SizedBox(width: 2),
+        IconButton(
+          tooltip: 'Leave room',
+          onPressed: _leave,
+          icon: const Icon(Icons.logout, size: 22),
+          color: C.muted,
+          visualDensity: VisualDensity.compact,
+        ),
+      ],
     ],
   );
 
@@ -121,21 +180,85 @@ class _RoomScreenState extends State<RoomScreen> {
       _max = st.max;
       _turn = st.turnTime;
       if (_word.text != st.word) _word.text = st.word;
+      final t = st.ttt;
+      if (t != null) {
+        _size = t.size;
+        _win = t.win;
+        _rounds = t.rounds;
+      }
     }
     final enough = st.players.length >= 2;
     final bingo = st.game == 'bingo';
+    final ttt = st.game == 'tictactoe' ? st.ttt : null;
     return PageBody(
+      bottom: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isHost)
+            BigButton(
+              'Start game',
+              onPressed: enough && st.game != null
+                  ? () => room.act('/api/start')
+                  : null,
+            ),
+          Padding(
+            padding: EdgeInsets.only(top: isHost ? 6 : 2),
+            child: Text(
+              isHost
+                  ? (st.game == null
+                        ? 'Choose a game first.'
+                        : !enough
+                        ? 'Need at least 2 players.'
+                        : ttt != null
+                        ? 'Who starts round 1 is random. Then you take turns.'
+                        : 'Turn order is shuffled when you start.')
+                  : st.game == null
+                  ? 'Waiting for the host to choose a game…'
+                  : 'Waiting for the host to start…',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: C.muted, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
       children: [
         _header(),
-        if (isHost && st.waiting.isNotEmpty) _requestsCard(st),
-        _gameCard(st),
         _shareCard(st),
+        _gameCard(st),
         Section(
           title: 'Settings',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!bingo)
+              if (ttt != null)
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '${ttt.size}×${ttt.size}',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const TextSpan(text: ' grid · '),
+                      TextSpan(
+                        text: '${ttt.win} in a row',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const TextSpan(text: ' · '),
+                      TextSpan(
+                        text: '${ttt.rounds} rounds',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const TextSpan(text: ' · '),
+                      TextSpan(
+                        text: '${st.turnTime}s',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const TextSpan(text: ' per turn'),
+                    ],
+                  ),
+                ),
+              if (!bingo && ttt == null)
                 Text.rich(
                   TextSpan(
                     children: [
@@ -184,48 +307,52 @@ class _RoomScreenState extends State<RoomScreen> {
                     n: _n,
                     word: _word,
                     wordFocus: _wordFocus,
-                    onN: (v) => setState(() {
-                      _dirty = true;
+                    onN: (v) => _change(() {
                       _n = v;
                       GridWordFields.applyN(v, _word);
                     }),
-                    onWordChanged: () => setState(() => _dirty = true),
+                    onWordChanged: () => _change(() {}),
+                  ),
+                  if (_wordLen != _n)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Grid and word apply once the word has $_n letters.',
+                        style: const TextStyle(fontSize: 12, color: C.hit),
+                      ),
+                    ),
+                ],
+                if (ttt != null) ...[
+                  const SizedBox(height: 12),
+                  TttFields(
+                    size: _size,
+                    win: _win,
+                    rounds: _rounds,
+                    onChanged: (size, win, rounds) => _change(() {
+                      _size = size;
+                      _win = win;
+                      _rounds = rounds;
+                    }),
                   ),
                 ],
                 const SizedBox(height: 12),
                 MaxPlayersField(
-                  value: _max,
-                  onChanged: (v) => setState(() {
-                    _dirty = true;
-                    _max = v;
-                  }),
+                  value: _max.clamp(2, st.maxLimit),
+                  limit: st.maxLimit,
+                  onChanged: (v) => _change(() => _max = v),
                 ),
-                if (bingo) ...[
+                if (bingo || ttt != null) ...[
                   const SizedBox(height: 12),
                   TurnTimeField(
                     value: _turn,
-                    onChanged: (v) => setState(() {
-                      _dirty = true;
-                      _turn = v;
-                    }),
+                    hint: ttt != null
+                        ? "If a player doesn't move in time, a random cell is "
+                              'played for them.'
+                        : "If a player doesn't pick in time, a random number "
+                              'is called for them.',
+                    onChanged: (v) => _change(() => _turn = v),
                   ),
                 ],
-                const SizedBox(height: 10),
-                BigButton(
-                  'Update settings',
-                  ghost: true,
-                  onPressed: () async {
-                    if (await room.act('/api/settings', {
-                      'n': _n,
-                      'word': _word.text,
-                      'max': _max,
-                      'turn_time': _turn,
-                    })) {
-                      _dirty = false;
-                      toast('Settings updated');
-                    }
-                  },
-                ),
               ],
             ],
           ),
@@ -255,31 +382,6 @@ class _RoomScreenState extends State<RoomScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 6),
-        if (isHost)
-          BigButton(
-            'Start game',
-            onPressed: enough && st.game != null
-                ? () => room.act('/api/start')
-                : null,
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Text(
-            isHost
-                ? (st.game == null
-                      ? 'Choose a game first.'
-                      : enough
-                      ? 'Turn order is shuffled when you start.'
-                      : 'Need at least 2 players.')
-                : st.game == null
-                ? 'Waiting for the host to choose a game…'
-                : 'Waiting for the host to start…',
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: C.muted, fontSize: 13),
-          ),
-        ),
-        BigButton('Leave room', ghost: true, onPressed: _leave),
       ],
     );
   }
@@ -288,10 +390,15 @@ class _RoomScreenState extends State<RoomScreen> {
   Widget _gameCard(GameState st) {
     final g = gameById(st.game);
     final isHost = st.isHost;
-    final title = g?.name ?? (isHost ? 'Choose game' : 'No game yet');
-    final sub = g == null
+    final unknown = g == null && st.game != null;
+    final title = unknown
+        ? 'Unknown game'
+        : g?.name ?? (isHost ? 'Choose game' : 'No game yet');
+    final sub = unknown
+        ? 'Update Backbench to play this game'
+        : g == null
         ? (isHost ? 'Tap to pick what to play' : 'The host is choosing…')
-        : (isHost ? 'Tap to change' : g.blurb);
+        : (isHost ? 'Tap to change · ${g.players}' : g.blurb);
     final row = Row(
       children: [
         GameIcon(st.game, size: 52),
@@ -325,7 +432,11 @@ class _RoomScreenState extends State<RoomScreen> {
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () async {
-                  final id = await pickGame(context, st.game);
+                  final id = await pickGame(
+                    context,
+                    st.game,
+                    players: st.activePlayers.length,
+                  );
                   if (id != null && id != room.state?.game) {
                     await room.act('/api/game', {'game': id});
                   }
@@ -336,74 +447,22 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
-  Widget _requestsCard(GameState st) {
-    return Section(
-      title: 'Join requests (${st.waiting.length})',
-      child: Column(
-        children: [
-          for (final (i, w) in st.waiting.indexed)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: BoxDecoration(
-                border: i == 0
-                    ? null
-                    : const Border(top: BorderSide(color: C.panel2)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      w.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                  ),
-                  if (!w.online) const Tag('offline', bad: true),
-                  const SizedBox(width: 8),
-                  IconButton.outlined(
-                    tooltip: 'Decline',
-                    onPressed: () => room.act('/api/reject', {'id': w.id}),
-                    icon: const Icon(Icons.close, size: 18),
-                    color: C.muted,
-                    style: IconButton.styleFrom(
-                      side: const BorderSide(color: C.edge),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  FilledButton(
-                    onPressed: () => room.act('/api/accept', {'id': w.id}),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: C.accent,
-                      foregroundColor: C.accentInk,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                    ),
-                    child: const Text(
-                      'Accept',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   // ------------------------------------------------------------ waiting room
 
   /// Shown to a player whose join request the host hasn't answered yet.
   Widget _waitingRoom(GameState st) {
     final host = st.players.where((p) => p.id == st.host).firstOrNull;
     final players = st.activePlayers;
+    final ttt = st.game == 'tictactoe' ? st.ttt : null;
+    final gameName = gameById(st.game)?.name;
     final sub = switch (st.phase) {
+      'playing' when ttt != null =>
+        '$gameName in progress (round ${ttt.round} of ${ttt.rounds}).',
       'playing' =>
         'Game in progress (${st.called.length}/${st.n * st.n} '
             'called). You can join next round.',
       'over' => 'The game just finished.',
+      _ when gameName != null => 'They\'re in the lobby. Game: $gameName.',
       _ => 'They\'re in the lobby.',
     };
     Widget stat(String value, String label) => Expanded(
@@ -484,7 +543,10 @@ class _RoomScreenState extends State<RoomScreen> {
                       'your place in line',
                     ),
                     const SizedBox(width: 8),
-                    stat('${st.n}×${st.n}', 'word ${st.word}'),
+                    if (ttt != null)
+                      stat('${ttt.size}×${ttt.size}', '${ttt.win} in a row')
+                    else
+                      stat('${st.n}×${st.n}', 'word ${st.word}'),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -519,84 +581,151 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
+  /// Compact invite row; the QR code and sharing live in a bottom sheet.
   Widget _shareCard(GameState st) {
     final urls = _shareUrls();
     final i = urls.isEmpty ? 0 : _urlIndex.clamp(0, urls.length - 1);
     final url = urls.isEmpty ? null : urls[i];
     return Section(
-      align: CrossAxisAlignment.center,
-      child: Column(
+      title: 'Invite',
+      child: Row(
         children: [
-          const Text(
-            'Room code',
-            style: TextStyle(color: C.muted, fontSize: 13),
-          ),
-          Text(
-            st.code,
-            style: const TextStyle(
-              fontSize: 72,
-              height: 1.1,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 8,
-              color: C.accent,
-            ),
-          ),
-          if (url == null)
-            const Text(
-              'No network found. Turn on your hotspot or join a Wi-Fi network.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: C.hit, fontSize: 13),
-            )
-          else ...[
-            const Text(
-              'Friends open this in a browser or scan it:',
-              style: TextStyle(color: C.muted, fontSize: 13),
-            ),
-            const SizedBox(height: 4),
-            SelectableText(
-              url.replaceFirst('http://', ''),
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-            ),
-            if (urls.length > 1)
-              TextButton(
-                onPressed: () =>
-                    setState(() => _urlIndex = (i + 1) % urls.length),
-                child: Text(
-                  'Other address (${i + 1}/${urls.length})',
-                  style: const TextStyle(fontSize: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Room code',
+                style: TextStyle(color: C.muted, fontSize: 12),
+              ),
+              Text(
+                st.code,
+                style: const TextStyle(
+                  fontSize: 30,
+                  height: 1.1,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 4,
+                  color: C.accent,
                 ),
               ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: QrImageView(
-                data: '$url/?room=${st.code}',
-                size: 180,
-                padding: EdgeInsets.zero,
-                backgroundColor: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'App players see this room under "Rooms nearby".',
-              style: TextStyle(color: C.muted, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: BigButton(
-                Platform.isAndroid ? 'Share invite' : 'Copy invite',
-                icon: Platform.isAndroid ? Icons.share : Icons.copy,
-                ghost: true,
-                onPressed: () => shareInvite(url, st.code),
+            ],
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              url == null
+                  ? 'No network found. Turn on your hotspot or join a Wi-Fi.'
+                  : url.replaceFirst('http://', ''),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                color: url == null ? C.hit : C.muted,
               ),
             ),
-          ],
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            onPressed: url == null ? null : () => _showInvite(st),
+            icon: const Icon(Icons.qr_code_2, size: 20),
+            label: const Text(
+              'Invite',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: C.accent,
+              foregroundColor: C.accentInk,
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  /// Big code, address(es), QR code and the share button.
+  void _showInvite(GameState st) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: C.panel,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) {
+          final urls = _shareUrls();
+          if (urls.isEmpty) return const SizedBox(height: 120);
+          final i = _urlIndex.clamp(0, urls.length - 1);
+          final url = urls[i];
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                children: [
+                  Text(
+                    st.code,
+                    style: const TextStyle(
+                      fontSize: 64,
+                      height: 1.1,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 8,
+                      color: C.accent,
+                    ),
+                  ),
+                  const Text(
+                    'Friends open this in a browser or scan it:',
+                    style: TextStyle(color: C.muted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    url.replaceFirst('http://', ''),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 17,
+                    ),
+                  ),
+                  if (urls.length > 1)
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _urlIndex = (i + 1) % urls.length);
+                        setSheet(() {});
+                      },
+                      child: Text(
+                        'Other address (${i + 1}/${urls.length})',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: QrImageView(
+                      data: '$url/?room=${st.code}',
+                      size: 200,
+                      padding: EdgeInsets.zero,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'App players also see this room under "Rooms nearby".',
+                    style: TextStyle(color: C.muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: BigButton(
+                      Platform.isAndroid ? 'Share invite' : 'Copy invite',
+                      icon: Platform.isAndroid ? Icons.share : Icons.copy,
+                      onPressed: () =>
+                          shareInvite(url, st.code, gameById(st.game)?.name),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -635,16 +764,6 @@ class _RoomScreenState extends State<RoomScreen> {
           ),
         ),
         _WordRow(letters: st.letters, done: me?.letters ?? 0),
-        if (st.isHost && st.waiting.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              '${st.waiting.length} waiting to join · '
-              'you can let them in after this game',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: C.accent, fontSize: 13),
-            ),
-          ),
         _banner(st, me, last, myTurn),
         if (st.phase == 'playing' && st.turnLeft != null)
           _TurnTimer(
@@ -653,6 +772,7 @@ class _RoomScreenState extends State<RoomScreen> {
             total: st.turnTime,
             mine: myTurn,
             name: st.turnPlayer?.name ?? '',
+            timeUp: "Time's up! Picking a random number…",
           ),
         _Board(state: st, selected: room.selected, onTap: room.tapCell),
         if (myTurn)
@@ -715,7 +835,6 @@ class _RoomScreenState extends State<RoomScreen> {
             ],
           ),
         ),
-        BigButton('Leave room', ghost: true, onPressed: _leave),
       ],
     );
   }
@@ -803,6 +922,250 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
+  // ------------------------------------------------------------ tic-tac-toe
+
+  String _tttResult(GameState st) {
+    final ps = st.players;
+    final winners = ps.where((p) => p.rank == 1).toList();
+    if (winners.length == 1) {
+      final w = winners.first;
+      final others = ps.where((p) => p.id != w.id);
+      final score = others.isEmpty ? '' : ' ${w.score}–${others.first.score}';
+      return w.id == st.me ? 'You win$score!' : '${w.name} wins$score';
+    }
+    if (winners.length == 2) {
+      return 'Draw ${winners[0].score}–${winners[1].score}';
+    }
+    return 'Game over';
+  }
+
+  Widget _tttGame(GameState st) {
+    final t = st.ttt!;
+    final myTurn = st.myTurn;
+    final cells = t.cells ?? const <String?>[];
+    final turnP = st.turnPlayer;
+    final filled = cells.where((c) => c != null).length;
+    final sel = room.selectedCell;
+    return PageBody(
+      children: [
+        _header(),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Text.rich(
+                TextSpan(
+                  style: const TextStyle(color: C.muted, fontSize: 13),
+                  children: [
+                    const TextSpan(text: 'Room '),
+                    TextSpan(
+                      text: st.code,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Round ${t.round} of ${t.rounds} · ${t.win} in a row',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(color: C.muted, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        ),
+        _TttScores(state: st),
+        _tttBanner(st),
+        if (st.phase == 'playing' && st.turnLeft != null)
+          _TurnTimer(
+            turnKey: '${st.turn}:${t.round}:$filled',
+            left: st.turnLeft!,
+            total: st.turnTime,
+            mine: myTurn,
+            name: turnP?.name ?? '',
+            timeUp: "Time's up! Playing a random cell…",
+          ),
+        _TttBoard(
+          view: t,
+          selected: sel,
+          myTurn: myTurn,
+          myMark: t.markOf(st.me),
+          onTap: room.tapTttCell,
+        ),
+        if (myTurn)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: BigButton(
+              sel == null
+                  ? 'Tap a cell'
+                  : 'Place ${t.markOf(st.me)} on ${_cellName(sel, t.size)}',
+              onPressed: sel == null ? null : room.placeSelected,
+            ),
+          ),
+        const SizedBox(height: 6),
+        Section(
+          title: 'Players',
+          child: Column(
+            children: [
+              for (final (i, p) in st.players.indexed)
+                _PlayerRow(
+                  divider: i > 0,
+                  name: p.name,
+                  you: p.id == st.me,
+                  isTurn: p.id == st.turn,
+                  trailing: [
+                    if (st.phase == 'playing' &&
+                        p.id == st.turn &&
+                        p.id != st.me)
+                      _BuzzButton(name: p.name, onTap: room.buzzCurrent),
+                    if (p.rank != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Text(medal(p.rank)),
+                      ),
+                    if (p.left)
+                      const Tag('left', bad: true)
+                    else if (!p.online)
+                      const Tag('offline', bad: true),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        Section(
+          title: 'Log',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, l) in st.log.reversed.indexed)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    l,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: i == 0 ? C.ink : C.muted,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _cellName(int cell, int size) =>
+      '${String.fromCharCode(65 + cell % size)}${cell ~/ size + 1}';
+
+  Widget _tttBanner(GameState st) {
+    final t = st.ttt!;
+    var you = false;
+    final List<InlineSpan> spans;
+    String? sub;
+    final turnP = st.turnPlayer;
+    if (st.phase == 'over') {
+      spans = [
+        TextSpan(text: '${_tttResult(st)} · '),
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: GestureDetector(
+            onTap: room.showResults,
+            child: const Text(
+              'See results',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ),
+        ),
+      ];
+    } else if (t.pause) {
+      final line = t.line;
+      final winner = line == null
+          ? null
+          : st.players
+                .where((p) => t.markOf(p.id) == t.cells?[line.first])
+                .firstOrNull;
+      spans = [
+        TextSpan(
+          text: winner == null
+              ? 'Round ${t.round} is a draw'
+              : winner.id == st.me
+              ? 'You win round ${t.round}!'
+              : '${winner.name} wins round ${t.round}',
+        ),
+      ];
+      sub = 'Next round starting…';
+    } else if (st.myTurn) {
+      you = true;
+      spans = [TextSpan(text: 'Your turn — place your ${t.markOf(st.me)}')];
+    } else if (turnP != null) {
+      spans = [
+        const TextSpan(text: 'Waiting for '),
+        TextSpan(
+          text: turnP.name,
+          style: const TextStyle(fontWeight: FontWeight.w900),
+        ),
+        TextSpan(text: turnP.online ? '…' : ' (offline)…'),
+      ];
+    } else {
+      spans = [const TextSpan(text: 'Waiting…')];
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: you ? C.accent : C.panel,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(
+          color: you ? C.accentInk : C.ink,
+          fontWeight: FontWeight.w700,
+          fontSize: 15,
+        ),
+        child: Column(
+          children: [
+            Text.rich(TextSpan(children: spans), textAlign: TextAlign.center),
+            if (sub != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(
+                  sub,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w400,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _unknownGame(GameState st) => PageBody(
+    children: [
+      _header(),
+      const SizedBox(height: 40),
+      const Text(
+        "This room is playing a game your version of Backbench doesn't have "
+        'yet. Update the app to join in.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: C.muted),
+      ),
+      const SizedBox(height: 30),
+      BigButton('Leave room', ghost: true, onPressed: _leave),
+    ],
+  );
+
   // ------------------------------------------------------------------ results
 
   Widget _results(GameState st) {
@@ -825,6 +1188,16 @@ class _RoomScreenState extends State<RoomScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const SectionTitle('Results'),
+                  if (st.game == 'tictactoe') ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _tttResult(st),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   for (final (i, p) in ranked.indexed)
                     Container(
@@ -861,26 +1234,27 @@ class _RoomScreenState extends State<RoomScreen> {
                             ),
                           ),
                           if (p.left) const Tag('left', bad: true),
+                          if (st.game == 'tictactoe')
+                            Text(
+                              '${p.score} ${p.score == 1 ? 'win' : 'wins'}',
+                              style: const TextStyle(
+                                color: C.muted,
+                                fontSize: 14,
+                              ),
+                            ),
                         ],
                       ),
                     ),
                   const SizedBox(height: 16),
-                  if (st.isHost)
-                    BigButton(
-                      st.waiting.isEmpty
-                          ? 'Play again'
-                          : 'Play again (${st.waiting.length} waiting to join)',
-                      onPressed: () => room.act('/api/restart'),
-                    )
-                  else
-                    const Text(
-                      'Waiting for the host to start a new round…',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: C.muted, fontSize: 13),
-                    ),
+                  BigButton(
+                    st.isHost && st.waiting.isNotEmpty
+                        ? 'Back to room (${st.waiting.length} waiting to join)'
+                        : 'Back to room',
+                    onPressed: () => room.act('/api/restart'),
+                  ),
                   const SizedBox(height: 10),
                   BigButton(
-                    'See boards',
+                    st.game == 'tictactoe' ? 'See board' : 'See boards',
                     ghost: true,
                     onPressed: room.dismissResults,
                   ),
@@ -1199,7 +1573,7 @@ class _StrikePainter extends CustomPainter {
 /// Countdown for the current turn. Re-syncs with the server on each new turn
 /// (or if it drifts), and animates smoothly between polls.
 class _TurnTimer extends StatefulWidget {
-  final String turnKey, name;
+  final String turnKey, name, timeUp;
   final double left;
   final int total;
   final bool mine;
@@ -1209,6 +1583,7 @@ class _TurnTimer extends StatefulWidget {
     required this.total,
     required this.mine,
     required this.name,
+    required this.timeUp,
   });
 
   @override
@@ -1284,7 +1659,7 @@ class _TurnTimerState extends State<_TurnTimer>
           const SizedBox(height: 4),
           Text(
             left <= 0
-                ? "Time's up! Picking a random number…"
+                ? widget.timeUp
                 : widget.mine
                 ? '${secs}s left to pick'
                 : '${widget.name} has ${secs}s',
@@ -1371,6 +1746,372 @@ class _ShakeState extends State<_Shake> with SingleTickerProviderStateMixin {
         child: child,
       ),
       child: widget.child,
+    );
+  }
+}
+
+// ------------------------------------------------------------ tic-tac-toe
+
+/// X vs O scoreboard: both players, their mark this round and rounds won.
+class _TttScores extends StatelessWidget {
+  final GameState state;
+  const _TttScores({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final st = state;
+    final t = st.ttt!;
+    final ps = [...st.players]
+      ..sort((a, b) => t.markOf(b.id).compareTo(t.markOf(a.id)));
+    Widget side(PlayerView p) {
+      final mark = t.markOf(p.id);
+      final turn = p.id == st.turn;
+      return Expanded(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+          decoration: BoxDecoration(
+            color: C.panel,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: turn ? C.accent : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Row(
+            children: [
+              _Mark(mark, size: 26),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  p.id == st.me ? '${p.name} (you)' : p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: turn ? FontWeight.w800 : FontWeight.w500,
+                  ),
+                ),
+              ),
+              Text(
+                '${p.score}',
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                  color: C.accent,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 12),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              for (final (i, p) in ps.indexed) ...[
+                if (i > 0) const SizedBox(width: 8),
+                side(p),
+              ],
+            ],
+          ),
+          if (t.draws > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${t.draws} ${t.draws == 1 ? 'draw' : 'draws'}',
+                style: const TextStyle(color: C.muted, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// An X (yellow) or O (red), drawn rather than typed so it looks the same
+/// on every phone.
+class _Mark extends StatelessWidget {
+  final String mark;
+  final double size;
+  final double opacity;
+  final Color? color; // overrides the usual yellow X / red O
+  const _Mark(this.mark, {required this.size, this.opacity = 1, this.color});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: CustomPaint(painter: _MarkPainter(mark, opacity, color)),
+  );
+}
+
+class _MarkPainter extends CustomPainter {
+  final String mark;
+  final double opacity;
+  final Color? color;
+  _MarkPainter(this.mark, this.opacity, this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide;
+    final c = size.center(Offset.zero);
+    final w = math.max(2.0, s * 0.12);
+    if (mark == 'X') {
+      final p = Paint()
+        ..color = (color ?? C.accent).withValues(alpha: opacity)
+        ..strokeWidth = w
+        ..strokeCap = StrokeCap.round;
+      final d = s * 0.34;
+      canvas.drawLine(c - Offset(d, d), c + Offset(d, d), p);
+      canvas.drawLine(c - Offset(d, -d), c + Offset(d, -d), p);
+    } else {
+      canvas.drawCircle(
+        c,
+        s * 0.34,
+        Paint()
+          ..color = (color ?? C.hit).withValues(alpha: opacity)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = w,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MarkPainter old) =>
+      old.mark != mark || old.opacity != opacity || old.color != color;
+}
+
+class _TttBoard extends StatelessWidget {
+  final TttView view;
+  final int? selected;
+  final bool myTurn;
+  final String myMark;
+  final ValueChanged<int> onTap;
+  const _TttBoard({
+    required this.view,
+    required this.selected,
+    required this.myTurn,
+    required this.myMark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cells = view.cells;
+    if (cells == null) return const SizedBox.shrink();
+    final n = view.size;
+    final line = view.line?.toSet() ?? const <int>{};
+    final gap = n > 5 ? 4.0 : 6.0;
+    final decided = line.isNotEmpty;
+    Widget cellBody(
+      int i,
+      String? mark,
+      bool inLine,
+      bool sel,
+      BoxConstraints box,
+      Color winBg,
+      Color winInk,
+    ) => GestureDetector(
+      onTap: () => onTap(i),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        decoration: BoxDecoration(
+          color: inLine
+              ? winBg
+              : sel || (myTurn && mark == null && !view.pause)
+              ? C.cellMyTurn
+              : C.panel2,
+          borderRadius: BorderRadius.circular(n > 5 ? 7 : 10),
+          border: sel
+              ? Border.all(color: C.accent, width: 2.5)
+              : i == view.last && !inLine
+              ? Border.all(color: Colors.white, width: 2.5)
+              : null,
+          boxShadow: inLine
+              ? [BoxShadow(color: winBg.withValues(alpha: 0.6), blurRadius: 14)]
+              : null,
+        ),
+        child: Center(
+          child: mark != null
+              ? _Mark(
+                  mark,
+                  size: box.maxWidth * 0.7,
+                  color: inLine ? winInk : null,
+                )
+              : sel
+              ? _Mark(myMark, size: box.maxWidth * 0.7, opacity: 0.45)
+              : null,
+        ),
+      ),
+    );
+
+    Widget cellAt(int i) {
+      final mark = cells[i];
+      final inLine = line.contains(i);
+      final sel = i == selected && mark == null;
+      // Winning cells are filled with the winner's colour and pop out;
+      // everything else fades back so the line is obvious at a glance.
+      final winBg = mark == 'X' ? C.accent : C.hit;
+      final winInk = mark == 'X' ? C.accentInk : Colors.white;
+      return LayoutBuilder(
+        builder: (context, box) => AnimatedOpacity(
+          duration: const Duration(milliseconds: 250),
+          opacity: decided && !inLine ? 0.3 : 1,
+          child: AnimatedScale(
+            duration: const Duration(milliseconds: 250),
+            scale: inLine ? 1.06 : 1,
+            child: cellBody(i, mark, inLine, sel, box, winBg, winInk),
+          ),
+        ),
+      );
+    }
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          children: [
+            for (var r = 0; r < n; r++)
+              Padding(
+                padding: EdgeInsets.only(top: r == 0 ? 0 : gap),
+                child: Row(
+                  children: [
+                    for (var c = 0; c < n; c++) ...[
+                      if (c > 0) SizedBox(width: gap),
+                      Expanded(
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: cellAt(r * n + c),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ join requests
+
+/// Bell in the host's header with the number of people asking to join.
+/// Tapping it opens a dropdown with Accept / Decline for each request; the
+/// list stays live while open.
+class _RequestsBell extends StatelessWidget {
+  final GameState state;
+  final RoomController room;
+  const _RequestsBell({required this.state, required this.room});
+
+  @override
+  Widget build(BuildContext context) {
+    final st = state;
+    final n = st.waiting.length;
+    final inLobby = st.phase == 'lobby';
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 4),
+      style: MenuStyle(
+        backgroundColor: const WidgetStatePropertyAll(C.panel),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: C.edge),
+          ),
+        ),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(12)),
+      ),
+      menuChildren: [
+        SizedBox(
+          width: 280,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                n == 0 ? 'No join requests' : 'Join requests ($n)',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              if (!inLobby && n > 0)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'You can let them in after this game.',
+                    style: TextStyle(color: C.muted, fontSize: 12),
+                  ),
+                ),
+              for (final (i, w) in st.waiting.indexed)
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 6),
+                  decoration: BoxDecoration(
+                    border: i == 0
+                        ? null
+                        : const Border(top: BorderSide(color: C.panel2)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          w.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                      ),
+                      if (!w.online) const Tag('offline', bad: true),
+                      IconButton(
+                        tooltip: 'Decline',
+                        onPressed: () => room.act('/api/reject', {'id': w.id}),
+                        icon: const Icon(Icons.close, size: 18),
+                        color: C.muted,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      FilledButton(
+                        onPressed: inLobby
+                            ? () => room.act('/api/accept', {'id': w.id})
+                            : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: C.accent,
+                          foregroundColor: C.accentInk,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        child: const Text(
+                          'Accept',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      builder: (context, controller, _) => IconButton(
+        tooltip: n == 0 ? 'Join requests' : '$n waiting to join',
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        color: n > 0 ? C.accent : C.muted,
+        visualDensity: VisualDensity.compact,
+        icon: Badge(
+          isLabelVisible: n > 0,
+          label: Text('$n'),
+          backgroundColor: C.hit,
+          child: Icon(
+            n > 0 ? Icons.notifications_active : Icons.notifications_none,
+            size: 22,
+          ),
+        ),
+      ),
     );
   }
 }

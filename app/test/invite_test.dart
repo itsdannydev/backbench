@@ -8,6 +8,11 @@ void main() {
     final t = inviteText('http://192.168.43.1:8000/?room=427', '427');
     expect(t, contains('http://192.168.43.1:8000/?room=427'));
     expect(t, contains('Room code: 427'));
+    expect(t, startsWith('🎉 Join my game on Backbench!'));
+    expect(
+      inviteText('http://x/?room=1', '1', 'Tic-tac-toe'),
+      startsWith('🎉 Join my Tic-tac-toe game on Backbench!'),
+    );
   });
 
   testWidgets('invite image renders a PNG', (tester) async {

@@ -3,7 +3,7 @@
 **Party games for friends in the same room. No internet, no accounts.**
 One phone hosts; everyone else joins from the Android app or from **any web browser** on the same Wi-Fi or hotspot.
 
-The first game is **Bingo**. More are on the way.
+Games so far: **Bingo** and **Tic-tac-toe**. More are on the way.
 
 **[Download the latest release](https://github.com/itsdannydev/backbench/releases/latest)**
 
@@ -15,12 +15,16 @@ The first game is **Bingo**. More are on the way.
 - **Crossplay:** app players and browser players share the same rooms.
 - **Easy joining:** rooms nearby show up automatically, or scan a QR code, or open a link.
 - **Share invites:** send a QR code image and join link to WhatsApp or any other app.
-- **Host controls:** 3-digit room codes, a waiting room where the host accepts or declines players, and a 2–30 player limit.
-- **Game picker:** the host chooses the game from the lobby.
-- **Bingo:**
-  - grids from 5×5 to 10×10 with a custom word,
-  - a turn timer that auto-picks a number when time runs out,
-  - a *"Teacher's coming!"* buzz that vibrates the slow player's phone.
+- **Host controls:** 3-digit room codes, a waiting room where the host accepts or declines players, and a player limit set per game.
+- **Game picker:** the host chooses the game from the lobby. Each game has its own player limit, and a room can't switch to a game with fewer seats than people in it.
+- **Turn timer** in every game: when time runs out, a random move is made for the player.
+- **"Teacher's coming!" buzz:** vibrates the slow player's phone.
+- **Handles dropped players:** a disconnected player's turn is skipped after a short grace period, and in a 2-player game the connected player wins.
+- **Bingo** (2–30 players): grids from 5×5 to 10×10 with a custom word.
+- **Tic-tac-toe** (2 players):
+  - grids from 3×3 to 7×7, with the host choosing how many marks in a row win,
+  - matches of 2–10 rounds (always even, so both players start equally often),
+  - the starter alternates each round, and most rounds won takes the match.
 - **Keeps running in the background:** hosting continues while the phone is locked, with a notification.
 - **In-app updates:** new versions download and install from GitHub Releases.
 

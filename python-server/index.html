@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14121f">
-<title>Bingo · Backbench</title>
+<title>Backbench</title>
 <style>
 :root{
   --bg:#14121f; --panel:#1f1c30; --panel2:#2a2640; --edge:#3a3555;
@@ -121,15 +121,68 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
 .buzz:active{transform:scale(.94)}
 .shake{animation:shake .5s}
 @keyframes shake{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+.tscores{display:flex;gap:8px;margin:6px 0 4px}
+.tside{flex:1;display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:12px;padding:8px 10px;
+  border:2px solid transparent;min-width:0}
+.tside.turn{border-color:var(--accent)}.tside.turn .nm{font-weight:800}
+.tside .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tside b{font-size:24px;font-weight:900;color:var(--accent)}
+.tside svg{width:26px;height:26px;flex:0 0 26px}
+.tdraws{font-size:12px;color:var(--muted);text-align:center;margin:0 0 8px}
+.tboard{--n:3;display:grid;grid-template-columns:repeat(var(--n),1fr);gap:6px;width:100%;max-width:420px;margin:0 auto}
+.trow{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:10px}
+.tcell{aspect-ratio:1;border:0;border-radius:10px;background:var(--panel2);padding:0;cursor:pointer;display:grid;place-items:center}
+.tboard.myturn .tcell:not(.filled){background:#3a3462}
+.tcell{transition:opacity .25s,transform .25s,background .2s}
+.tboard.decided .tcell:not(.win){opacity:.3}
+.tcell.win{transform:scale(1.06)}
+.tcell.win.wx{background:var(--accent)!important;box-shadow:0 0 14px rgba(255,207,63,.6)}
+.tcell.win.wo{background:var(--hit)!important;box-shadow:0 0 14px rgba(255,93,115,.6)}
+.tcell.last{box-shadow:inset 0 0 0 3px #fff}
+.tcell.sel{box-shadow:inset 0 0 0 3px var(--accent)}
+.tcell svg{width:70%;height:70%}
+.tcell.ghost svg{opacity:.45}
+.topr{display:flex;align-items:center;gap:10px}
+.leavetop{border:0;background:none;color:var(--muted);padding:4px;cursor:pointer;display:flex}
+.leavetop svg{width:22px;height:22px}
+.invrow{display:flex;align-items:center;gap:12px}
+.invrow .code{font-size:30px;font-weight:900;letter-spacing:.12em;color:var(--accent);line-height:1.1}
+.invrow .addr{flex:1;min-width:0;overflow-wrap:anywhere}
+.invrow .sbtn{padding:10px 16px}
+.bar{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--panel2);
+  margin:12px -14px -48px;padding:10px 14px calc(12px + env(safe-area-inset-bottom))}
+.bar p{margin:6px 0 0}
+.bell{position:relative}
+.bell.on{color:var(--accent)}
+.badge{position:absolute;top:-2px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:99px;
+  background:var(--hit);color:#fff;font-size:11px;font-weight:800;line-height:17px;text-align:center}
+.drop{position:absolute;right:0;top:46px;width:min(310px,92vw);background:var(--panel);border:1px solid var(--edge);
+  border-radius:14px;padding:12px;z-index:15;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.drop .req .sbtn.x{padding:8px 11px}
+.drop .req .sbtn:disabled{opacity:.4;cursor:default}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;color:#111;
   padding:10px 16px;border-radius:10px;font-weight:600;z-index:20;max-width:90vw;text-align:center}
 </style>
 </head>
 <body>
 <main>
-  <header class="top">
-    <div class="logo">B<span>I</span>N<span>G</span>O</div>
-    <div id="conn" class="conn" title="connection"></div>
+  <header class="top" style="position:relative">
+    <div class="logo" id="logo">BACK<span>BENCH</span></div>
+    <div class="topr">
+      <div id="conn" class="conn" title="connection"></div>
+      <button id="bellBtn" class="leavetop bell hidden" title="Join requests" aria-label="Join requests">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>
+        <span id="bellCount" class="badge hidden"></span>
+      </button>
+      <button id="leaveTop" class="leavetop hidden" title="Leave room" aria-label="Leave room">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+    <div id="reqDrop" class="drop hidden">
+      <b id="reqTitle">No join requests</b>
+      <p id="reqNote" class="muted small hidden" style="margin:4px 0 0">You can let them in after this game.</p>
+      <div id="lReqs"></div>
+    </div>
   </header>
 
   <!-- HOME -->
@@ -147,14 +200,7 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     </div>
     <div class="card">
       <h2>Host a room</h2>
-      <div class="row" style="align-items:center">
-        <div style="flex:0 0 90px">
-          <label for="cMax">Max players</label>
-          <input id="cMax" type="number" min="2" max="30" value="10" inputmode="numeric">
-        </div>
-        <p id="cMaxHint" class="maxhint"></p>
-      </div>
-      <p class="muted small" style="margin:8px 0 0">You'll choose the game once the room is open.</p>
+      <p class="muted small" style="margin:0">You'll choose the game and settings once the room is open.</p>
       <button class="btn" id="createBtn" style="margin-top:14px">Create room</button>
     </div>
     <p class="muted small center">Everyone joins the host's hotspot and opens the same address.</p>
@@ -162,14 +208,12 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
 
   <!-- LOBBY -->
   <section id="lobby" class="view hidden">
-    <div class="card center">
-      <div class="muted small">Room code</div>
-      <div class="bigcode" id="lCode">--</div>
-      <div class="muted small">Friends open <b id="lUrl"></b> and enter this code</div>
-      <div id="lQrWrap" class="hidden">
-        <div class="qrbox" id="lQr"></div>
-        <div class="muted small">Scan to join (connect to the same Wi-Fi first)</div>
-        <button class="btn ghost" id="copyInvite">Copy invite</button>
+    <div class="card">
+      <h2>Invite</h2>
+      <div class="invrow">
+        <div><div class="muted small">Room code</div><div class="code" id="lCode">--</div></div>
+        <div class="addr muted small" id="lUrl"></div>
+        <button class="sbtn yes" id="inviteBtn">Invite</button>
       </div>
     </div>
     <div class="card">
@@ -194,35 +238,44 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
             <input id="lWord" maxlength="10" autocapitalize="characters" autocomplete="off">
           </div>
         </div>
-        <div class="row" style="align-items:center">
+        <div id="lTtt" class="hidden" style="margin-bottom:12px">
+          <div class="trow">
+            <div><label for="lSize">Grid</label>
+              <input id="lSize" type="number" min="3" max="7" inputmode="numeric"></div>
+            <div><label for="lWin">In a row</label>
+              <input id="lWin" type="number" min="3" max="7" inputmode="numeric"></div>
+            <div><label for="lRounds">Rounds</label>
+              <input id="lRounds" type="number" min="2" max="10" step="2" inputmode="numeric"></div>
+          </div>
+          <p id="lTttHint" class="maxhint" style="margin-top:8px"></p>
+          <p class="maxhint" style="margin-top:4px">Rounds are even so both players start the same number of times.</p>
+        </div>
+        <div class="row" id="lMaxRow" style="align-items:center">
           <div style="flex:0 0 90px">
             <label for="lMax">Max players</label>
             <input id="lMax" type="number" min="2" max="30" inputmode="numeric">
           </div>
           <p id="lMaxHint" class="maxhint"></p>
         </div>
-        <div class="row" id="lBingoTurn" style="margin-top:12px;align-items:center">
+        <p id="lMaxFixed" class="muted small hidden" style="margin:0">This game is for exactly 2 players.</p>
+        <div class="row" id="lTurnRow" style="margin-top:12px;align-items:center">
           <div style="flex:0 0 90px">
             <label for="lTurn">Secs per turn</label>
-            <input id="lTurn" type="number" min="5" max="60" inputmode="numeric">
+            <input id="lTurn" type="number" min="5" max="60" step="5" inputmode="numeric">
           </div>
-          <p class="maxhint">If a player doesn't pick in time, a random number is called for them.</p>
+          <p class="maxhint" id="lTurnHint">If a player doesn't pick in time, a random number is called for them.</p>
         </div>
-        <button class="btn ghost" id="saveSettings">Update settings</button>
       </div>
-    </div>
-    <div class="card hidden" id="lReqCard">
-      <h2>Join requests <span id="lReqCount"></span></h2>
-      <div id="lReqs"></div>
     </div>
     <div class="card">
       <h2>Players <span id="lCount"></span></h2>
       <ul id="lPlayers" class="plist"></ul>
       <p id="lWaitNote" class="muted small hidden" style="margin:8px 0 0"></p>
     </div>
-    <button class="btn" id="startBtn">Start game</button>
-    <p id="startHint" class="muted small center"></p>
-    <button class="btn ghost" id="leaveLobby">Leave room</button>
+    <div class="bar">
+      <button class="btn" id="startBtn">Start game</button>
+      <p id="startHint" class="muted small center"></p>
+    </div>
   </section>
 
   <!-- GAME -->
@@ -232,11 +285,15 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
       <span class="muted small" id="gCalled"></span>
     </div>
     <div class="word" id="gWord"></div>
-    <p class="note hidden" id="gWaitNote"></p>
+    <div class="tscores hidden" id="tScores"></div>
+    <p class="tdraws hidden" id="tDraws"></p>
+    <p class="muted center hidden" id="gUnknown" style="margin:40px 0">This room is playing a game this page doesn't know yet. Reload the page to get the latest version.</p>
     <div class="banner" id="gBanner"></div>
     <div class="timer hidden" id="gTimer"><div class="timer-bar"><i id="gTimerBar"></i></div><span id="gTimerText"></span></div>
     <div class="board" id="gBoard"></div>
     <div class="callbar" id="callbar"><button class="btn" id="callBtn" disabled></button></div>
+    <div class="tboard hidden" id="tBoard"></div>
+    <div class="callbar hidden" id="placebar"><button class="btn" id="placeBtn" disabled></button></div>
     <div class="card">
       <h2>Players</h2>
       <ul id="gPlayers" class="plist"></ul>
@@ -245,16 +302,15 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
       <h2>Log</h2>
       <ul id="gLog" class="log"></ul>
     </div>
-    <button class="btn ghost" id="leaveGame">Leave room</button>
   </section>
 </main>
 
 <div id="over" class="overlay hidden">
   <div class="sheet">
     <h2>Results</h2>
+    <p id="oTtt" class="hidden" style="font-size:20px;font-weight:800;margin:0 0 6px"></p>
     <ol id="oList"></ol>
-    <button class="btn" id="againBtn">Play again</button>
-    <p id="againHint" class="muted small center hidden">Waiting for the host to start a new round…</p>
+    <button class="btn" id="againBtn">Back to room</button>
     <button class="btn ghost" id="closeOver">See boards</button>
     <button class="btn ghost" id="leaveOver">Leave room</button>
   </div>
@@ -273,6 +329,17 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     </div>
     <div class="chips" id="wNames"></div>
     <button class="btn ghost" id="wCancel">Cancel request</button>
+  </div>
+</div>
+
+<div id="inviteDlg" class="overlay hidden">
+  <div class="sheet center">
+    <div class="bigcode" id="iCode">--</div>
+    <div class="muted small">Friends open <b id="iUrl"></b> and enter this code</div>
+    <div class="qrbox" id="lQr"></div>
+    <div class="muted small">Scan to join (connect to the same Wi-Fi first)</div>
+    <button class="btn" id="copyInvite" style="margin-top:14px">Copy invite</button>
+    <button class="btn ghost" id="inviteClose">Close</button>
   </div>
 </div>
 
@@ -517,10 +584,24 @@ function toast(msg){
 }
 
 // ---------- views
-function show(id){ document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== id)); }
+function show(id){
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== id));
+  $('#leaveTop').classList.toggle('hidden', id === 'home');
+  if (id !== 'lobby') $('#inviteDlg').classList.add('hidden');
+}
+
+let logoGame;
+function setLogo(game){
+  if (game === logoGame) return;
+  logoGame = game;
+  const g = GAMES.find(x => x.id === game);
+  $('#logo').innerHTML = game === 'bingo' ? 'B<span>I</span>N<span>G</span>O' : 'BACK<span>BENCH</span>';
+  document.title = g ? `${g.name} · Backbench` : 'Backbench';
+}
 
 function render(st){
   const prev = S; S = st;
+  setLogo(st.status === 'waiting' ? null : st.game);
   const waiting = st.status === 'waiting';
   $('#wait').classList.toggle('hidden', !waiting);
   if (waiting){ show('home'); $('#over').classList.add('hidden'); renderWaiting(st); return; }
@@ -529,9 +610,10 @@ function render(st){
   if (st.host === st.me && prev && prev.status !== 'waiting' && st.waiting.length > (prev.waiting || []).length){
     if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
   }
+  renderRequests(st);
   if (st.phase === 'lobby'){
     show('lobby'); $('#over').classList.add('hidden');
-    boardKey = ''; selected = null; overDismissed = false;
+    boardKey = ''; selected = null; tKey = ''; tSel = null; overDismissed = false;
     renderLobby(st);
   } else {
     show('game');
@@ -539,25 +621,73 @@ function render(st){
   }
 }
 
+// Join requests: a bell in the header (host only) with a dropdown list.
+function renderRequests(st){
+  const isHost = st && st.status !== 'waiting' && st.host === st.me;
+  const n = isHost ? st.waiting.length : 0;
+  $('#bellBtn').classList.toggle('hidden', !isHost);
+  if (!isHost) $('#reqDrop').classList.add('hidden');
+  $('#bellBtn').classList.toggle('on', n > 0);
+  $('#bellBtn').title = n ? `${n} waiting to join` : 'Join requests';
+  $('#bellCount').classList.toggle('hidden', !n);
+  $('#bellCount').textContent = n;
+  if (!isHost) return;
+  const lobby = st.phase === 'lobby';
+  $('#reqTitle').textContent = n ? `Join requests (${n})` : 'No join requests';
+  $('#reqNote').classList.toggle('hidden', lobby || !n);
+  $('#lReqs').innerHTML = st.waiting.map(w => `
+    <div class="req"><span class="nm">${esc(w.name)}</span>
+      ${w.online ? '' : '<span class="tag off">offline</span>'}
+      <button class="sbtn no x" data-reject="${esc(w.id)}" title="Decline" aria-label="Decline">✕</button>
+      <button class="sbtn yes" data-accept="${esc(w.id)}" ${lobby ? '' : 'disabled'}>Accept</button></div>`).join('');
+}
+$('#bellBtn').onclick = e => { e.stopPropagation(); $('#reqDrop').classList.toggle('hidden'); };
+document.addEventListener('click', e => {
+  if (!e.target.closest('#reqDrop') && !e.target.closest('#bellBtn')) $('#reqDrop').classList.add('hidden');
+});
+
 function renderWaiting(st){
   const host = st.players.find(p => p.id === st.host);
   $('#wTitle').textContent = `Waiting for ${host ? host.name : 'the host'} to let you in…`;
-  $('#wSub').textContent = st.phase === 'lobby' ? `Room ${st.code} · in the lobby`
+  const g = GAMES.find(x => x.id === st.game), t = st.game === 'tictactoe' ? st.ttt : null;
+  $('#wSub').textContent = st.phase === 'lobby' ? `Room ${st.code} · in the lobby${g ? ' · game: ' + g.name : ''}`
+    : st.phase === 'playing' && t ? `Room ${st.code} · ${g.name} in progress (round ${t.round} of ${t.rounds})`
     : st.phase === 'playing' ? `Room ${st.code} · game in progress (${st.called.length}/${st.n*st.n} called). You can join next round.`
     : `Room ${st.code} · game just finished`;
   $('#wPlayers').textContent = `${st.players.filter(p => !p.left).length}/${st.max}`;
   $('#wWaiting').textContent = st.waiting.length;
   $('#wQueue').textContent = st.queue ? '#' + st.queue : '–';
-  $('#wGrid').textContent = `${st.n}×${st.n}`;
-  $('#wWord').textContent = 'word ' + st.word;
+  $('#wGrid').textContent = t ? `${t.size}×${t.size}` : `${st.n}×${st.n}`;
+  $('#wWord').textContent = t ? `${t.win} in a row` : 'word ' + st.word;
   $('#wNames').innerHTML = st.players.filter(p => !p.left).map(p =>
     `<span class="chip">${esc(p.name)}${p.id === st.host ? ' ★' : ''}</span>`).join('');
 }
 
 // Games the host can pick (same ids as the servers). Add new ones here.
 const GAMES = [
-  {id: 'bingo', name: 'Bingo', blurb: 'Take turns calling numbers. First to fill the word wins.'},
+  {id: 'bingo', name: 'Bingo', max: 30, blurb: 'Take turns calling numbers. First to fill the word wins.'},
+  {id: 'tictactoe', name: 'Tic-tac-toe', max: 2, blurb: 'Get marks in a row. Most rounds won takes the match.'},
 ];
+const gamePlayers = g => g.max === 2 ? '2 players' : `2–${g.max} players`;
+const MARK = {
+  X: '<svg viewBox="0 0 100 100" aria-label="X"><path d="M18 18L82 82M82 18L18 82" stroke="var(--accent)" stroke-width="13" stroke-linecap="round" fill="none"/></svg>',
+  O: '<svg viewBox="0 0 100 100" aria-label="O"><circle cx="50" cy="50" r="34" stroke="var(--hit)" stroke-width="12" fill="none"/></svg>',
+};
+// Marks on the winning line: dark X on yellow, white O on red.
+const MARK_WIN = {
+  X: MARK.X.replace('var(--accent)', 'var(--accent-ink)'),
+  O: MARK.O.replace('var(--hit)', '#fff'),
+};
+const TTT_ICON = (() => {
+  const a = 20, t = 20, mid = i => a + t * (i + .5);
+  let g = '';
+  for (let i = 1; i < 3; i++) g += `<path d="M${a + t*i} ${a}V${a + 3*t}M${a} ${a + t*i}H${a + 3*t}" stroke="var(--muted)" stroke-width="3.5" stroke-linecap="round"/>`;
+  const x = (r, c) => { const d = 5.6, cx = mid(c), cy = mid(r);
+    return `<path d="M${cx-d} ${cy-d}L${cx+d} ${cy+d}M${cx+d} ${cy-d}L${cx-d} ${cy+d}" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>`; };
+  const o = (r, c) => `<circle cx="${mid(c)}" cy="${mid(r)}" r="6" stroke="var(--hit)" stroke-width="4.5" fill="none"/>`;
+  return `<svg viewBox="0 0 100 100" aria-hidden="true">${g}${x(0,0)}${x(1,1)}${x(2,2)}${o(0,2)}${o(2,0)}`
+       + `<path d="M${mid(0)-5.6} ${mid(0)-5.6}L${mid(2)+5.6} ${mid(2)+5.6}" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>`;
+})();
 const BINGO_ICON = (() => {
   let cells = '';
   for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++){
@@ -567,47 +697,55 @@ const BINGO_ICON = (() => {
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><rect x="18" y="18" width="64" height="64" rx="8" fill="var(--panel2)"/>${cells}`
        + `<line x1="22" y1="22" x2="78" y2="78" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg>`;
 })();
-const gameIcon = id => id === 'bingo' ? BINGO_ICON : '?';
+const gameIcon = id => id === 'bingo' ? BINGO_ICON : id === 'tictactoe' ? TTT_ICON : '?';
+const tttDefaultWin = size => size === 3 ? 3 : 4;
+const cellName = (i, n) => String.fromCharCode(65 + i % n) + (Math.floor(i / n) + 1);
 let curGame = null;
 
 function renderLobby(st){
   const isHost = st.host === st.me;
-  $('#lCode').textContent = st.code;
+  $('#lCode').textContent = st.code; $('#iCode').textContent = st.code;
   const local = /^(localhost|127\.)/.test(location.hostname);
-  $('#lUrl').textContent = local ? `the http://…:${location.port || 80} address shown on the host's screen` : location.host;
+  const addr = local ? `the http://…:${location.port || 80} address shown on the host's screen` : location.host;
+  $('#lUrl').textContent = local ? 'Use the address on the host\'s screen' : location.host;
+  $('#iUrl').textContent = addr;
   // QR + invite need a real network address, not localhost.
-  $('#lQrWrap').classList.toggle('hidden', local);
+  $('#inviteBtn').classList.toggle('hidden', local);
   if (!local){
     const url = `${location.protocol}//${location.host}/?room=${st.code}`;
     if (qrUrl !== url){ qrUrl = url; $('#lQr').innerHTML = qrSvg(url); }
   }
   const g = GAMES.find(x => x.id === st.game), bingo = st.game === 'bingo';
+  const ttt = st.game === 'tictactoe' ? st.ttt : null, unknown = !g && st.game != null;
+  const limit = st.max_limit || 30;
   curGame = st.game;
   $('#gIcon').innerHTML = gameIcon(st.game);
-  $('#gName').textContent = g ? g.name : (isHost ? 'Choose game' : 'No game yet');
-  $('#gSub').textContent = g ? (isHost ? 'Tap to change' : g.blurb) : (isHost ? 'Tap to pick what to play' : 'The host is choosing…');
+  $('#gName').textContent = unknown ? 'Unknown game' : g ? g.name : (isHost ? 'Choose game' : 'No game yet');
+  $('#gSub').textContent = unknown ? 'Reload the page to play this game'
+    : g ? (isHost ? `Tap to change · ${gamePlayers(g)}` : g.blurb) : (isHost ? 'Tap to pick what to play' : 'The host is choosing…');
   $('#gamePick').disabled = !isHost;
   $('#gChev').classList.toggle('hidden', !isHost);
   if (!isHost) $('#gameDlg').classList.add('hidden');
   $('#lBingoGrid').classList.toggle('hidden', !bingo);
-  $('#lBingoTurn').classList.toggle('hidden', !bingo);
+  $('#lTtt').classList.toggle('hidden', !ttt);
+  $('#lTurnRow').classList.toggle('hidden', !bingo && !ttt);
+  $('#lTurnHint').textContent = ttt ? "If a player doesn't move in time, a random cell is played for them."
+    : "If a player doesn't pick in time, a random number is called for them.";
+  $('#lMaxRow').classList.toggle('hidden', limit <= 2);
+  $('#lMaxFixed').classList.toggle('hidden', limit > 2);
+  $('#lMax').max = limit;
   $('#lSettingsView').innerHTML = bingo
     ? `<b>${st.n}×${st.n}</b> grid · numbers 1–${st.n*st.n} · word <b>${esc(st.word)}</b> · up to <b>${st.max}</b> players · <b>${st.turn_time}s</b> per turn`
+    : ttt ? `<b>${ttt.size}×${ttt.size}</b> grid · <b>${ttt.win} in a row</b> · <b>${ttt.rounds} rounds</b> · <b>${st.turn_time}s</b> per turn`
     : `Up to <b>${st.max}</b> players`;
   $('#lSettingsEdit').classList.toggle('hidden', !isHost);
-  const editing = [$('#lN'), $('#lWord'), $('#lMax'), $('#lTurn')].includes(document.activeElement);
+  const editing = ['#lN', '#lWord', '#lMax', '#lTurn', '#lSize', '#lWin', '#lRounds'].map(s => $(s)).includes(document.activeElement);
   if (isHost && !editing && !settingsDirty){
     $('#lN').value = st.n; $('#lWord').value = st.word; $('#lMax').value = st.max; $('#lTurn').value = st.turn_time;
-    wordCount('lN','lWord','lWordCount'); maxHint('l');
+    if (ttt){ $('#lSize').value = ttt.size; $('#lWin').value = ttt.win; $('#lRounds').value = ttt.rounds; }
+    wordCount('lN','lWord','lWordCount'); maxHint('l'); tttHint();
   }
 
-  $('#lReqCard').classList.toggle('hidden', !isHost || !st.waiting.length);
-  $('#lReqCount').textContent = `(${st.waiting.length})`;
-  if (isHost) $('#lReqs').innerHTML = st.waiting.map(w => `
-    <div class="req"><span class="nm">${esc(w.name)}</span>
-      ${w.online ? '' : '<span class="tag off">offline</span>'}
-      <button class="sbtn no" data-reject="${esc(w.id)}">Decline</button>
-      <button class="sbtn yes" data-accept="${esc(w.id)}">Accept</button></div>`).join('');
   const others = !isHost && st.waiting.length;
   $('#lWaitNote').classList.toggle('hidden', !others);
   if (others) $('#lWaitNote').textContent = `${st.waiting.length} waiting for the host to let them in`;
@@ -622,7 +760,8 @@ function renderLobby(st){
   $('#startBtn').classList.toggle('hidden', !isHost);
   $('#startBtn').disabled = !enough || !st.game;
   $('#startHint').textContent = isHost
-    ? (!st.game ? 'Choose a game first.' : enough ? 'Turn order is shuffled when you start.' : 'Need at least 2 players.')
+    ? (!st.game ? 'Choose a game first.' : !enough ? 'Need at least 2 players.'
+       : ttt ? 'Who starts round 1 is random. Then you take turns.' : 'Turn order is shuffled when you start.')
     : (!st.game ? 'Waiting for the host to choose a game…' : 'Waiting for the host to start…');
 }
 
@@ -644,7 +783,9 @@ function syncTimer(st, myTurn, turnP){
   const on = st.phase === 'playing' && st.turn_left != null;
   $('#gTimer').classList.toggle('hidden', !on);
   if (!on){ cancelAnimationFrame(timer.raf); timer.key = ''; return; }
-  const key = st.turn + ':' + st.called.length;
+  const t = st.game === 'tictactoe' ? st.ttt : null;
+  const key = t ? `${st.turn}:${t.round}:${(t.cells || []).filter(Boolean).length}` : st.turn + ':' + st.called.length;
+  timer.upText = t ? "Time's up! Playing a random cell…" : "Time's up! Picking a random number…";
   const deadline = performance.now() + st.turn_left * 1000;
   // Re-sync on a new turn, or if we drifted (keeps the bar smooth between polls).
   if (key !== timer.key || Math.abs(deadline - timer.deadline) > 700){
@@ -660,13 +801,28 @@ function drawTimer(){
   const secs = Math.ceil(left), low = left <= 3;
   $('#gTimerBar').style.width = (100 * left / timer.total) + '%';
   $('#gTimer').classList.toggle('low', low);
-  $('#gTimerText').textContent = left <= 0 ? 'Time\'s up! Picking a random number…'
+  $('#gTimerText').textContent = left <= 0 ? timer.upText
     : timer.mine ? `${secs}s left to pick` : `${timer.name} has ${secs}s`;
   if (timer.mine && low && left > 0 && !timer.buzzed){ timer.buzzed = true; if (navigator.vibrate) navigator.vibrate([60, 60, 60]); }
   if (left > 0) timer.raf = requestAnimationFrame(drawTimer);
 }
 
+function setGameMode(mode){   // 'bingo' | 'ttt' | 'unknown'
+  const show = (sel, on) => $(sel).classList.toggle('hidden', !on);
+  ['#gWord', '#gBoard', '#gCalled'].forEach(s => show(s, mode === 'bingo'));
+  ['#tScores', '#tBoard'].forEach(s => show(s, mode === 'ttt'));
+  show('#gUnknown', mode === 'unknown');
+  show('#gBanner', mode !== 'unknown');
+  if (mode !== 'bingo') show('#callbar', false);
+  if (mode !== 'ttt'){ show('#placebar', false); show('#tDraws', false); }
+  if (mode === 'unknown') show('#gTimer', false);
+}
+
 function renderGame(st, prev){
+  const known = st.game == null || GAMES.some(g => g.id === st.game);
+  if (!known){ setGameMode('unknown'); $('#gCode').textContent = st.code; return; }
+  if (st.game === 'tictactoe' && st.ttt){ setGameMode('ttt'); return renderTtt(st, prev); }
+  setGameMode('bingo');
   const n = st.n, me = st.players.find(p => p.id === st.me) || {letters:0};
   const called = new Set(st.called);
   const last = st.called[st.called.length - 1];
@@ -675,9 +831,6 @@ function renderGame(st, prev){
 
   $('#gCode').textContent = st.code;
   $('#gCalled').textContent = `${st.called.length}/${n*n} called`;
-  const wn = st.host === st.me ? st.waiting.length : 0;
-  $('#gWaitNote').classList.toggle('hidden', !wn);
-  if (wn) $('#gWaitNote').textContent = `${wn} waiting to join · you can let them in after this game`;
 
   // word
   const w = $('#gWord'); w.style.setProperty('--n', n);
@@ -742,29 +895,122 @@ function renderGame(st, prev){
   else if (st.phase !== 'over') $('#over').classList.add('hidden');
 }
 
+let tSel = null, tKey = '';
+function tttResult(st){
+  const w = st.players.filter(p => p.rank === 1);
+  if (w.length === 1){
+    const o = st.players.find(p => p.id !== w[0].id);
+    const sc = o ? ` ${w[0].score}–${o.score}` : '';
+    return w[0].id === st.me ? `You win${sc}!` : `${w[0].name} wins${sc}`;
+  }
+  if (w.length === 2) return `Draw ${w[0].score}–${w[1].score}`;
+  return 'Game over';
+}
+function renderTtt(st, prev){
+  const t = st.ttt, n = t.size, cells = t.cells || [];
+  const myTurn = st.phase === 'playing' && st.turn === st.me;
+  const turnP = st.players.find(p => p.id === st.turn);
+  const mark = id => id === t.x ? 'X' : 'O';
+  const myMark = mark(st.me);
+
+  $('#gCode').textContent = st.code;
+
+  // scores: X first
+  const ps = st.players.slice().sort((a, b) => mark(b.id).localeCompare(mark(a.id)));
+  $('#tScores').innerHTML = ps.map(p => `<div class="tside${p.id === st.turn ? ' turn' : ''}">${MARK[mark(p.id)]}
+    <span class="nm">${esc(p.name)}${p.id === st.me ? ' <span class="muted">(you)</span>' : ''}</span><b>${p.score}</b></div>`).join('');
+  $('#tDraws').classList.remove('hidden');
+  $('#tDraws').textContent = `Round ${t.round} of ${t.rounds} · ${t.win} in a row`
+    + (t.draws ? ` · ${t.draws} ${t.draws === 1 ? 'draw' : 'draws'}` : '');
+
+  // banner
+  const b = $('#gBanner'); let html, cls = '';
+  if (st.phase === 'over') html = `${esc(tttResult(st))} · <button id="showRes">See results</button>`;
+  else if (t.pause){
+    const w = t.line ? st.players.find(p => mark(p.id) === cells[t.line[0]]) : null;
+    html = (w ? (w.id === st.me ? `You win round ${t.round}!` : `${esc(w.name)} wins round ${t.round}`)
+              : `Round ${t.round} is a draw`) + '<div class="sub">Next round starting…</div>';
+  }
+  else if (myTurn){ html = `Your turn — place your ${myMark}`; cls = 'you'; }
+  else if (turnP) html = `Waiting for <b>${esc(turnP.name)}</b>${turnP.online ? '' : ' (offline)'}…`;
+  else html = 'Waiting…';
+  b.className = 'banner ' + cls; b.innerHTML = html;
+  syncTimer(st, myTurn, turnP);
+  if (myTurn && !(prev && prev.phase === 'playing' && prev.turn === st.me)){
+    if (navigator.vibrate) navigator.vibrate(150);
+  }
+
+  // board
+  const board = $('#tBoard');
+  const key = st.code + ':' + n + ':' + t.round;
+  if (key !== tKey){
+    tKey = key; tSel = null;
+    board.style.setProperty('--n', n);
+    board.innerHTML = cells.map((_, i) => `<button class="tcell" data-cell="${i}" aria-label="${cellName(i, n)}"></button>`).join('');
+  }
+  if (tSel != null && (!myTurn || cells[tSel] || t.pause)) tSel = null;
+  board.classList.toggle('myturn', myTurn && !t.pause);
+  const line = new Set(t.line || []);
+  board.classList.toggle('decided', line.size > 0);
+  board.querySelectorAll('.tcell').forEach((c, i) => {
+    const m = cells[i], sel = i === tSel && !m;
+    const win = line.has(i);
+    const want = m ? m + (win ? 'w' : '') : sel ? 'g' + myMark : '';
+    if (c.dataset.m !== want){ c.dataset.m = want; c.innerHTML = m ? (win ? MARK_WIN : MARK)[m] : sel ? MARK[myMark] : ''; }
+    c.classList.toggle('wx', win && m === 'X');
+    c.classList.toggle('wo', win && m === 'O');
+    c.classList.toggle('filled', !!m);
+    c.classList.toggle('ghost', sel);
+    c.classList.toggle('sel', sel);
+    c.classList.toggle('win', line.has(i));
+    c.classList.toggle('last', i === t.last && !sel && !win);
+  });
+
+  $('#placebar').classList.toggle('hidden', !myTurn || t.pause);
+  const pb = $('#placeBtn');
+  pb.disabled = tSel == null;
+  pb.textContent = tSel == null ? 'Tap a cell' : `Place ${myMark} on ${cellName(tSel, n)}`;
+
+  $('#gPlayers').innerHTML = st.players.map(p => `<li class="${p.id === st.turn ? 'turn' : ''}">
+      <span class="nm">${p.id === st.turn ? '\u25B6\uFE0E ' : ''}${esc(p.name)}${p.id === st.me ? ' <span class="muted">(you)</span>' : ''}</span>
+      ${st.phase === 'playing' && p.id === st.turn && p.id !== st.me
+        ? `<button class="buzz" data-buzz title="Teacher's coming! Buzz ${esc(p.name)}'s phone to hurry them up">👩‍🏫 Buzz</button>` : ''}
+      ${p.rank ? `<span>${medal(p.rank)}</span>` : ''}
+      ${p.left ? '<span class="tag off">left</span>' : (p.online ? '' : '<span class="tag off">offline</span>')}</li>`).join('');
+  $('#gLog').innerHTML = st.log.slice().reverse().map(l => `<li>${esc(l)}</li>`).join('');
+
+  if (st.phase === 'over' && !overDismissed) showResults(st);
+  else if (st.phase !== 'over') $('#over').classList.add('hidden');
+}
+
 function showResults(st){
   const ranked = st.players.slice().sort((a, b) => (a.rank || 99) - (b.rank || 99));
+  const ttt = st.game === 'tictactoe';
+  $('#oTtt').classList.toggle('hidden', !ttt);
+  if (ttt) $('#oTtt').textContent = tttResult(st);
+  $('#closeOver').textContent = ttt ? 'See board' : 'See boards';
   $('#oList').innerHTML = ranked.map(p => `
     <li><span class="medal">${medal(p.rank)}</span>
       <span style="flex:1">${esc(p.name)}${p.id === st.me ? ' <span class="muted">(you)</span>' : ''}</span>
-      ${p.left ? '<span class="tag off">left</span>' : ''}</li>`).join('');
+      ${p.left ? '<span class="tag off">left</span>' : ''}
+      ${ttt ? `<span class="muted small">${p.score} ${p.score === 1 ? 'win' : 'wins'}</span>` : ''}</li>`).join('');
   const isHost = st.host === st.me;
-  $('#againBtn').classList.toggle('hidden', !isHost);
-  $('#againHint').classList.toggle('hidden', isHost);
-  $('#againBtn').textContent = isHost && st.waiting.length ? `Play again (${st.waiting.length} waiting to join)` : 'Play again';
+  $('#againBtn').textContent = isHost && st.waiting.length ? `Back to room (${st.waiting.length} waiting to join)` : 'Back to room';
   $('#over').classList.remove('hidden');
 }
 
 function leaveLocal(){
   stopPolling(); session = null; store.set('bingo-session', null); cancelAnimationFrame(timer.raf);
-  S = null; boardKey = ''; selected = null; setConn('');
+  renderRequests(null);
+  S = null; boardKey = ''; selected = null; tKey = ''; tSel = null; setConn(''); setLogo(null);
   $('#over').classList.add('hidden'); $('#wait').classList.add('hidden'); show('home');
 }
 
 // ---------- home
 function wordCount(nId, wId, cId){
   const n = +$('#' + nId).value || 0, len = [...$('#' + wId).value.replace(/\s/g, '')].length;
-  const el = $('#' + cId); el.textContent = `${len}/${n}`; el.className = len === n ? 'muted' : 'bad-count';
+  const el = $('#' + cId); el.textContent = `${len}/${n}` + (len === n ? '' : ' · applies once it fits');
+  el.className = len === n ? 'muted' : 'bad-count';
 }
 function onNChange(nId, wId, cId){
   const n = +$('#' + nId).value, w = $('#' + wId);
@@ -774,9 +1020,9 @@ function onNChange(nId, wId, cId){
   wordCount(nId, wId, cId);
 }
 ['l'].forEach(p => {
-  $(`#${p}N`).addEventListener('input', () => { if (p === 'l') settingsDirty = true; onNChange(`${p}N`, `${p}Word`, `${p}WordCount`); });
+  $(`#${p}N`).addEventListener('input', () => { onNChange(`${p}N`, `${p}Word`, `${p}WordCount`); if (p === 'l') scheduleApply(); });
   $(`#${p}Word`).addEventListener('input', e => {
-    if (p === 'l') settingsDirty = true;
+    if (p === 'l') scheduleApply();
     e.target.value = e.target.value.toUpperCase(); wordCount(`${p}N`, `${p}Word`, `${p}WordCount`);
   });
 });
@@ -784,13 +1030,27 @@ function onNChange(nId, wId, cId){
 const RECOMMENDED_MAX = 10;
 function maxHint(p){
   const v = +$(`#${p}Max`).value, el = $(`#${p}MaxHint`);
-  if (!(v >= 2 && v <= 30)){ el.textContent = 'Choose 2–30 players.'; el.className = 'maxhint warn'; return; }
-  el.textContent = `${RECOMMENDED_MAX} players max is recommended on phones for best performance over the local network.`;
-  el.className = 'maxhint' + (v > RECOMMENDED_MAX ? ' warn' : '');
+  const limit = p === 'l' && S && S.max_limit ? S.max_limit : 30, rec = Math.min(RECOMMENDED_MAX, limit);
+  if (!(v >= 2 && v <= limit)){ el.textContent = `Choose 2–${limit} players.`; el.className = 'maxhint warn'; return; }
+  el.textContent = `${rec} players max is recommended on phones for best performance over the local network.`;
+  el.className = 'maxhint' + (v > rec ? ' warn' : '');
 }
-['c', 'l'].forEach(p => $(`#${p}Max`).addEventListener('input', () => { if (p === 'l') settingsDirty = true; maxHint(p); }));
-$('#lTurn').addEventListener('input', () => { settingsDirty = true; });
-maxHint('c');
+function tttHint(){
+  const size = +$('#lSize').value, win = +$('#lWin').value, el = $('#lTttHint');
+  $('#lWin').max = size || 7;
+  el.classList.toggle('hidden', !(size > 3));
+  el.textContent = 'On bigger grids keep "in a row" low (3 or 4). Otherwise almost every round ends in a draw.';
+  el.className = 'maxhint' + (win > 4 || (size > 3 && win === size) ? ' warn' : '') + (size > 3 ? '' : ' hidden');
+}
+$('#lSize').addEventListener('input', () => {
+  scheduleApply();
+  const size = +$('#lSize').value;
+  if (size >= 3 && size <= 7) $('#lWin').value = tttDefaultWin(size);   // changing the grid resets "in a row"
+  tttHint();
+});
+['#lWin', '#lRounds'].forEach(id => $(id).addEventListener('input', () => { scheduleApply(); tttHint(); }));
+$('#lMax').addEventListener('input', () => { scheduleApply(); maxHint('l'); });
+$('#lTurn').addEventListener('input', scheduleApply);
 
 function myName(){
   const name = $('#name').value.trim();
@@ -810,7 +1070,7 @@ async function enter(path, body){
 
 $('#createBtn').onclick = () => {
   const name = myName(); if (!name) return;
-  enter('/api/create', {name, max:+$('#cMax').value});
+  enter('/api/create', {name});
 };
 $('#joinBtn').onclick = () => {
   const name = myName(); if (!name) return;
@@ -821,25 +1081,48 @@ $('#joinBtn').onclick = () => {
 $('#joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#joinBtn').click(); });
 
 // ---------- lobby / game actions
-$('#saveSettings').onclick = async () => {
-  if (await act('/api/settings', {n:+$('#lN').value, word:$('#lWord').value, max:+$('#lMax').value, turn_time:+$('#lTurn').value})){ settingsDirty = false; toast('Settings updated'); }
-};
+// Settings apply as soon as they change (after a short pause so typing
+// "15" doesn't send "1" first). Grid + word wait until the word fits.
+let applyTimer;
+function scheduleApply(){
+  settingsDirty = true;
+  clearTimeout(applyTimer);
+  applyTimer = setTimeout(applySettings, 700);
+}
+async function applySettings(){
+  if (!S || S.host !== S.me || S.phase !== 'lobby') return;
+  const wordOk = [...$('#lWord').value.replace(/\s/g, '')].length === +$('#lN').value;
+  const body = {turn_time:+$('#lTurn').value};
+  if (curGame === 'bingo' && wordOk){ body.n = +$('#lN').value; body.word = $('#lWord').value; }
+  if (curGame === 'tictactoe'){ body.size = +$('#lSize').value; body.win = +$('#lWin').value; body.rounds = +$('#lRounds').value; }
+  if ((S.max_limit || 30) > 2) body.max = +$('#lMax').value;
+  await act('/api/settings', body);
+  // Show the server's values again (also undoes a rejected change).
+  if (curGame !== 'bingo' || wordOk) settingsDirty = false;
+}
 $('#startBtn').onclick = () => act('/api/start');
 $('#gamePick').onclick = () => {
-  $('#gameList').innerHTML = GAMES.map(g => `<button class="gtile${g.id === curGame ? ' sel' : ''}" data-game="${g.id}" title="${esc(g.blurb)}">
-    <span class="gicon">${gameIcon(g.id)}</span>${esc(g.name)}</button>`).join('');
+  const k = S ? S.players.filter(p => !p.left).length : 0;
+  $('#gameList').innerHTML = GAMES.map(g => {
+    const tooMany = k > g.max;
+    return `<button class="gtile${g.id === curGame ? ' sel' : ''}" data-game="${g.id}" ${tooMany ? 'disabled style="opacity:.4;cursor:default"' : ''}
+      title="${esc(tooMany ? 'Too many players in the room for ' + g.name : g.blurb)}">
+      <span class="gicon">${gameIcon(g.id)}</span>${esc(g.name)}
+      <span class="small" style="font-weight:400;color:${tooMany ? 'var(--hit)' : 'var(--muted)'}">${gamePlayers(g)}</span></button>`;
+  }).join('');
   $('#gameDlg').classList.remove('hidden');
 };
 $('#gameList').onclick = async e => {
   const b = e.target.closest('[data-game]');
-  if (!b) return;
+  if (!b || b.disabled) return;
   $('#gameDlg').classList.add('hidden');
   if (b.dataset.game !== curGame) await act('/api/game', {game: b.dataset.game});
 };
 $('#gameCancel').onclick = () => $('#gameDlg').classList.add('hidden');
 
 function inviteText(url, code){
-  return `🎉 Join my Bingo game on Backbench!\n\n1. Connect to the same Wi-Fi or hotspot as me\n2. Open this link: ${url}\n   (or scan the QR code with the Backbench app)\n\nRoom code: ${code}`;
+  const g = S && GAMES.find(x => x.id === S.game);
+  return `🎉 Join my ${g ? g.name + ' ' : ''}game on Backbench!\n\n1. Connect to the same Wi-Fi or hotspot as me\n2. Open this link: ${url}\n   (or scan the QR code with the Backbench app)\n\nRoom code: ${code}`;
 }
 async function copyText(text){
   // navigator.clipboard only exists on https/localhost pages, so fall back.
@@ -873,6 +1156,21 @@ $('#gBoard').addEventListener('click', e => {
   if (selected === num) return callNum();     // second tap = call
   selected = num; renderGame(S, S);
 });
+$('#tBoard').addEventListener('click', e => {
+  const c = e.target.closest('.tcell'); if (!c || !S || S.phase !== 'playing' || !S.ttt) return;
+  const i = +c.dataset.cell, t = S.ttt;
+  if (t.pause || (t.cells || [])[i]) return;
+  if (S.turn !== S.me) return toast('Wait for your turn');
+  if (tSel === i) return placeCell();     // second tap = place
+  tSel = i; renderTtt(S, S);
+});
+async function placeCell(){
+  if (tSel == null) return;
+  const i = tSel; tSel = null;
+  await act('/api/place', {cell:i});
+}
+$('#placeBtn').onclick = placeCell;
+
 async function callNum(){
   if (selected == null) return;
   const n = selected; selected = null;
@@ -903,7 +1201,9 @@ async function leave(){
   await act('/api/leave');
   leaveLocal();
 }
-['#leaveLobby', '#leaveGame', '#leaveOver'].forEach(id => $(id).onclick = leave);
+['#leaveTop', '#leaveOver'].forEach(id => $(id).onclick = leave);
+$('#inviteBtn').onclick = () => $('#inviteDlg').classList.remove('hidden');
+$('#inviteClose').onclick = () => $('#inviteDlg').classList.add('hidden');
 
 // ---------- boot
 $('#name').value = store.get('bingo-name') || '';

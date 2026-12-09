@@ -51,6 +51,52 @@ Map<String, dynamic> stateJson({
   };
 }
 
+/// A 2-player tic-tac-toe room. I'm 'a'.
+Map<String, dynamic> tttJson({
+  String phase = 'playing',
+  String? turn = 'a',
+  List<String?>? cells,
+  bool pause = false,
+  List<int>? line,
+  int size = 3,
+}) {
+  final j = stateJson(phase: phase, turnLeft: turn == null ? null : 8);
+  j['game'] = 'tictactoe';
+  j['max'] = 2;
+  j['max_limit'] = 2;
+  j['waiting'] = [];
+  j['players'] = [
+    for (final (i, id) in ['a', 'b'].indexed)
+      {
+        'id': id,
+        'name': id == 'a' ? 'Ann' : 'Bob',
+        'online': true,
+        'left': false,
+        'letters': 0,
+        'rank': phase == 'over' ? i + 1 : null,
+        'score': phase == 'over' ? 2 - 2 * i : i,
+      },
+  ];
+  j['turn'] = phase == 'playing' ? turn : null;
+  j['board'] = null;
+  j['called'] = <int>[];
+  j['ttt'] = {
+    'size': size,
+    'win': 3,
+    'rounds': 4,
+    'round': phase == 'lobby' ? 0 : 2,
+    'cells': phase == 'lobby'
+        ? null
+        : cells ?? List<String?>.filled(size * size, null),
+    'x': phase == 'lobby' ? null : 'a',
+    'line': line,
+    'last': null,
+    'draws': 0,
+    'pause': pause,
+  };
+  return j;
+}
+
 void main() {
   late RoomController room;
   late HostController host;
@@ -83,10 +129,7 @@ void main() {
   testWidgets('home', (tester) async {
     await pump(tester, HomeScreen(room: room, host: host));
     expect(find.text('Create room'), findsOneWidget);
-    expect(
-      find.textContaining('10 players max is recommended'),
-      findsOneWidget,
-    );
+    expect(find.text('Max players'), findsNothing); // set in the room now
     expect(find.text('Secs per turn'), findsNothing); // set in the room now
     expect(find.textContaining('choose the game'), findsOneWidget);
     await tester.pumpWidget(const SizedBox()); // dispose discovery
@@ -149,38 +192,57 @@ void main() {
       -200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('Choose game'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Choose game'));
     await tester.pumpAndSettle();
     expect(find.text('Choose a game'), findsOneWidget);
     expect(find.text('Bingo'), findsOneWidget);
+    expect(find.text('Tic-tac-toe'), findsOneWidget);
+    // 3 players in the room: tic-tac-toe (2 players) can't be picked.
+    expect(
+      find.byTooltip('Too many players in the room for Tic-tac-toe'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
     show(stateJson()..['game'] = 'bingo');
     await pump(tester, RoomScreen(room: room, host: host));
     expect(find.text('Bingo'), findsOneWidget);
-    expect(find.text('Tap to change'), findsOneWidget);
+    expect(find.text('Tap to change · 2–30 players'), findsOneWidget);
     expect(find.text('?'), findsNothing);
   });
 
   testWidgets('host lobby with join requests', (tester) async {
     show(stateJson());
     await pump(tester, RoomScreen(room: room, host: host));
-    expect(find.text('JOIN REQUESTS (2)'), findsOneWidget);
+    // Requests live behind the bell in the header, not in the page.
+    expect(find.text('Accept'), findsNothing);
+    await tester.tap(find.byTooltip('2 waiting to join'));
+    await tester.pumpAndSettle();
+    expect(find.text('Join requests (2)'), findsOneWidget);
     expect(find.text('Accept'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    await tester.tapAt(const Offset(20, 700)); // close the dropdown
+    await tester.pumpAndSettle();
+    // Start and Leave are always on screen, without scrolling.
+    expect(find.text('Start game').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Leave room').hitTestable(), findsOneWidget);
     final page = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(
-      find.text('Copy invite'),
-      300,
-      scrollable: page,
-    );
-    expect(find.text('Share invite'), findsNothing); // Linux test host
     await tester.scrollUntilVisible(
       find.text('PLAYERS (3/10)'),
       300,
       scrollable: page,
     );
     expect(find.text('PLAYERS (3/10)'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Invite'), -300, scrollable: page);
+    await tester.ensureVisible(find.text('Invite'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invite'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy invite'), findsOneWidget);
+    expect(find.text('Share invite'), findsNothing); // Linux test host
   });
 
   testWidgets('waiting room', (tester) async {
@@ -236,6 +298,84 @@ void main() {
   testWidgets('results overlay', (tester) async {
     show(stateJson(phase: 'over'));
     await pump(tester, RoomScreen(room: room, host: host));
-    expect(find.text('Play again (2 waiting to join)'), findsOneWidget);
+    expect(find.text('Back to room (2 waiting to join)'), findsOneWidget);
+  });
+
+  testWidgets('tic-tac-toe lobby settings', (tester) async {
+    final j = tttJson(phase: 'lobby')
+      ..['players'] = (stateJson()['players'] as List).take(2).toList();
+    show(j);
+    await pump(tester, RoomScreen(room: room, host: host));
+    final page = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Rounds'), 200, scrollable: page);
+    expect(find.text('In a row'), findsOneWidget);
+    // Small phone: the three steppers still sit side by side.
+    expect(
+      tester.getTopLeft(find.text('Rounds')).dy,
+      tester.getTopLeft(find.text('Grid')).dy,
+    );
+    expect(find.text('3×3'), findsOneWidget);
+    expect(find.textContaining('keep "in a row" low'), findsNothing);
+    // Bigger grid -> the draw warning shows up.
+    final plus = find.byIcon(Icons.add).first; // the Grid stepper
+    await tester.ensureVisible(plus);
+    await tester.pump();
+    await tester.tap(plus);
+    await tester.pump();
+    expect(find.text('4×4'), findsOneWidget);
+    expect(find.textContaining('keep "in a row" low'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('This game is for exactly 2 players.'),
+      200,
+      scrollable: page,
+    );
+    expect(find.textContaining('a random cell is played'), findsOneWidget);
+  });
+
+  testWidgets('tic-tac-toe my turn: pick then place', (tester) async {
+    show(tttJson(cells: ['X', null, null, null, 'O', null, null, null, null]));
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('Your turn — place your X'), findsOneWidget);
+    expect(find.text('Round 2 of 4 · 3 in a row'), findsOneWidget);
+    expect(find.text('8s left to pick'), findsOneWidget);
+    room.tapTttCell(5);
+    await tester.pump();
+    final page = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Place X on C2'),
+      200,
+      scrollable: page,
+    );
+    expect(find.text('Place X on C2'), findsOneWidget);
+    room.tapTttCell(0); // taken: ignored
+    expect(room.selectedCell, 5);
+  });
+
+  testWidgets('tic-tac-toe round won pause', (tester) async {
+    show(
+      tttJson(
+        turn: null,
+        pause: true,
+        line: [0, 1, 2],
+        cells: ['X', 'X', 'X', 'O', 'O', null, null, null, null],
+      ),
+    );
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('You win round 2!'), findsOneWidget);
+    expect(find.text('Next round starting…'), findsOneWidget);
+  });
+
+  testWidgets('tic-tac-toe results', (tester) async {
+    show(tttJson(phase: 'over')..['host'] = 'b'); // not the host
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('You win 2–0!'), findsWidgets);
+    expect(find.text('See board'), findsOneWidget);
+    expect(find.text('Back to room'), findsOneWidget);
+  });
+
+  testWidgets('7x7 board fits a small phone', (tester) async {
+    show(tttJson(size: 7));
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(tester.takeException(), isNull);
   });
 }

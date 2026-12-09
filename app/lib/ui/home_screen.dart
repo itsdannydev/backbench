@@ -4,13 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../client/room_controller.dart';
+import '../games/games.dart';
 import '../host/android_bridge.dart';
 import '../host/host_controller.dart';
 import '../net/discovery.dart';
 import '../net/lan.dart';
 import '../update/updater.dart';
 import 'scan_screen.dart';
-import 'settings_fields.dart';
 import 'theme.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -32,7 +32,6 @@ class _HomeScreenState extends State<HomeScreen> {
   late final _addr = TextEditingController(text: widget.room.lastAddress);
   final _code = TextEditingController();
   final _nameFocus = FocusNode();
-  int _max = recommendedMaxPlayers;
   List<DiscoveredServer> _servers = [];
   late final DiscoveryListener _listener;
 
@@ -82,7 +81,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     await room.enter(host.localBase, '/api/create', {
       'name': name,
-      'max': _max,
     }, hosted: true);
   }
 
@@ -463,13 +461,8 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MaxPlayersField(
-            value: _max,
-            onChanged: (v) => setState(() => _max = v),
-          ),
-          const SizedBox(height: 8),
           const Text(
-            'You\'ll choose the game once the room is open.',
+            'You\'ll choose the game and settings once the room is open.',
             style: TextStyle(color: C.muted, fontSize: 13),
           ),
           const SizedBox(height: 14),
@@ -505,6 +498,12 @@ class _NearbyRow extends StatelessWidget {
       _ => '${room.players}/${room.max} players',
     };
     final waiting = room.waiting > 0 ? ' · ${room.waiting} waiting' : '';
+    final game = switch (room.game) {
+      'bingo' => 'Bingo ${room.n}×${room.n} · ${room.word}',
+      'tictactoe' => 'Tic-tac-toe ${room.size}×${room.size}',
+      null => 'No game yet',
+      final id => gameById(id)?.name ?? 'Unknown game',
+    };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -538,7 +537,7 @@ class _NearbyRow extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 Text(
-                  '${room.n}×${room.n} · ${room.word} · $status$waiting',
+                  '$game · $status$waiting',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: C.muted, fontSize: 12),

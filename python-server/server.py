@@ -26,16 +26,42 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
 MIN_N, MAX_N = 5, 10
 MIN_PLAYERS = 2
 DEFAULT_MAX_PLAYERS = 10    # recommended for phones on a local network
-MAX_PLAYERS_LIMIT = 30      # highest "max players" a host can choose
+MAX_PLAYERS_LIMIT = 30      # highest "max players" before a game is chosen
 MIN_TURN_TIME, MAX_TURN_TIME = 5, 60
 DEFAULT_TURN_TIME = 10      # seconds a player has to call a number
 TURN_GRACE = 0.5            # allowance for network delay before auto-picking
 BUZZ_COOLDOWN = 3           # seconds between buzzes from the same player
 BUZZ_BONUS = 5              # extra seconds the first buzz of a turn gives
 MAX_WAITING = 12            # join requests waiting for the host at once
-OFFLINE_AFTER = 20          # seconds without a poll -> player counts as offline
+OFFLINE_AFTER = 6           # seconds without a poll -> player counts as offline
+OFFLINE_GRACE = 5           # then this long to reconnect before losing out
 WAITING_DROP_AFTER = 60     # join requests that stop polling are dropped
 ROOM_IDLE_TTL = 3 * 3600    # idle rooms are deleted after 3 hours
+
+GAMES = ("bingo", "tictactoe")  # ids of the games a host can pick
+GAME_MAX_PLAYERS = {"bingo": 30, "tictactoe": 2}  # highest "max players" per game
+GAME_NAMES = {"bingo": "Bingo", "tictactoe": "Tic-tac-toe"}
+
+# Tic-tac-toe settings
+TTT_MIN_SIZE, TTT_MAX_SIZE = 3, 7
+TTT_MIN_ROUNDS, TTT_MAX_ROUNDS, TTT_DEFAULT_ROUNDS = 2, 10, 2
+TTT_ROUND_PAUSE = 3         # seconds to show a finished round's board
+
+
+GAME_TURN_TIME = {"bingo": 10, "tictactoe": 20}  # default seconds per turn per game
+
+
+def default_turn_time_for(game):
+    return GAME_TURN_TIME.get(game, DEFAULT_TURN_TIME)
+
+
+def max_players_for(game):
+    return GAME_MAX_PLAYERS.get(game, MAX_PLAYERS_LIMIT)
+
+
+def recommended_max_for(game):
+    """10 for phones on a local network, or less if the game allows fewer."""
+    return min(DEFAULT_MAX_PLAYERS, max_players_for(game))
 
 LOCK = threading.Lock()
 ROOMS = {}
@@ -85,16 +111,64 @@ def clean_turn_time(value):
     return value
 
 
-def clean_max(value, current_players=0):
+def clean_max(value, current_players=0, limit=MAX_PLAYERS_LIMIT):
     try:
         value = int(value)
     except (TypeError, ValueError):
         raise GameError("Max players must be a number.")
-    if not MIN_PLAYERS <= value <= MAX_PLAYERS_LIMIT:
-        raise GameError(f"Max players must be between {MIN_PLAYERS} and {MAX_PLAYERS_LIMIT}.")
+    if not MIN_PLAYERS <= value <= limit:
+        if limit == MIN_PLAYERS:
+            raise GameError(f"This game is for exactly {limit} players.")
+        raise GameError(f"Max players must be between {MIN_PLAYERS} and {limit}.")
     if value < current_players:
         raise GameError(f"There are already {current_players} players in the room.")
     return value
+
+
+def clean_ttt(size, win, rounds):
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        raise GameError("Grid size must be a number.")
+    if not TTT_MIN_SIZE <= size <= TTT_MAX_SIZE:
+        raise GameError(f"Grid size must be between {TTT_MIN_SIZE} and {TTT_MAX_SIZE}.")
+    try:
+        win = int(win)
+    except (TypeError, ValueError):
+        raise GameError("Marks in a row must be a number.")
+    if not 3 <= win <= size:
+        raise GameError(f"Marks in a row must be between 3 and {size}.")
+    try:
+        rounds = int(rounds)
+    except (TypeError, ValueError):
+        rounds = None
+    if rounds is None or not TTT_MIN_ROUNDS <= rounds <= TTT_MAX_ROUNDS or rounds % 2:
+        raise GameError(f"Rounds must be an even number from {TTT_MIN_ROUNDS} to {TTT_MAX_ROUNDS}.")
+    return size, win, rounds
+
+
+def ttt_cell_name(cell, size):
+    """"B2"-style name of a tic-tac-toe cell: column letter, row number."""
+    return chr(65 + cell % size) + str(cell // size + 1)
+
+
+def ttt_win_line(cells, size, win, cell):
+    """The run of equal marks through `cell` if it is at least `win` long."""
+    mark = cells[cell]
+    if mark is None:
+        return None
+    r0, c0 = divmod(cell, size)
+    for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        run = [cell]
+        for sign in (-1, 1):
+            r, c = r0 + dr * sign, c0 + dc * sign
+            while 0 <= r < size and 0 <= c < size and cells[r * size + c] == mark:
+                run.append(r * size + c)
+                r += dr * sign
+                c += dc * sign
+        if len(run) >= win:
+            return sorted(run)
+    return None
 
 
 def purge_idle_rooms():
@@ -124,6 +198,7 @@ def new_player(name):
         "buzz": 0,          # times this player has been buzzed ("teacher's coming!")
         "buzz_from": None,  # name of whoever buzzed them last
         "buzzed_at": 0,     # when this player last buzzed someone (rate limit)
+        "wins": 0,          # tic-tac-toe rounds won this match
     }
 
 
@@ -219,6 +294,8 @@ def advance_turn(room):
 
 def finish_game(room):
     room["phase"] = "over"
+    if room["game"] == "tictactoe":
+        return ttt_finish(room)
     left = competing(room)
     ranked = sum(1 for p in room["order"] if p["rank"] is not None)
     # Lone player still in: they take the next place (e.g. 2nd in a 2-player game).
@@ -240,8 +317,11 @@ def skip_stuck_turn(room):
     if room["phase"] != "playing":
         return
     cur = room["order"][room["turn"]]
+    # Give a disconnected player OFFLINE_GRACE seconds to come back, counted
+    # from when they were first seen offline (or from the turn's start).
+    offline_since = max(room["turn_since"], cur["seen"] + OFFLINE_AFTER)
     stuck = cur["left"] or cur["rank"] is not None or (
-        not is_online(cur) and now() - room["turn_since"] > OFFLINE_AFTER)
+        not is_online(cur) and now() - offline_since >= OFFLINE_GRACE)
     if stuck:
         before = room["turn"]
         advance_turn(room)
@@ -256,6 +336,8 @@ def auto_call_if_timed_out(room):
         return
     if now() - room["turn_since"] <= room["turn_time"] + TURN_GRACE:
         return
+    if not is_online(room["order"][room["turn"]]):
+        return  # disconnected players get skipped (skip_stuck_turn), not a random call
     n = room["n"]
     remaining = [x for x in range(1, n * n + 1) if x not in room["calledset"]]
     if remaining:
@@ -263,13 +345,135 @@ def auto_call_if_timed_out(room):
         touch(room)
 
 
+def forfeit_if_disconnected(room):
+    """Two players left and one has been disconnected for longer than the
+    grace period: the one still connected wins."""
+    if room["phase"] != "playing":
+        return
+    c = competing(room)
+    if len(c) != 2:
+        return
+    lost = [p for p in c if not is_online(p) and now() - p["seen"] >= OFFLINE_AFTER + OFFLINE_GRACE]
+    if len(lost) != 1:
+        return
+    loser = lost[0]
+    winner = c[0] if c[1] is loser else c[1]
+    room["phase"] = "over"
+    room["t_pause_since"] = None
+    if room["game"] == "tictactoe":
+        winner["rank"], loser["rank"] = 1, 2
+    else:
+        winner["rank"] = sum(1 for q in room["order"] if q["rank"] is not None) + 1
+    log(room, f"{loser['name']} lost connection - {winner['name']} wins")
+    log(room, "Game over!")
+    touch(room)
+
+
 def tick(room):
     """Time-based game rules; run on every request since there's no timer thread."""
+    forfeit_if_disconnected(room)
+    if room["game"] == "tictactoe":
+        ttt_next_round_if_due(room)
+        ttt_auto_move_if_timed_out(room)
+        return
     skip_stuck_turn(room)
     auto_call_if_timed_out(room)
 
 
-GAMES = ("bingo",)  # ids of the games a host can pick; more to come
+# ---------------------------------------------------------------- tic-tac-toe
+
+def ttt_start_round(room, rnd):
+    size = room["t_size"]
+    room.update(t_round=rnd, t_cells=[None] * (size * size), t_line=None, t_last=None,
+                t_pause_since=None, turn=(rnd - 1) % 2, turn_since=now())
+    starter = room["order"][room["turn"]]
+    log(room, f"Round {rnd} of {room['t_rounds']} · {starter['name']} (X) starts")
+
+
+def ttt_next_round_if_due(room):
+    since = room["t_pause_since"]
+    if room["phase"] != "playing" or since is None:
+        return
+    if now() - since < TTT_ROUND_PAUSE:
+        return
+    ttt_start_round(room, room["t_round"] + 1)
+    touch(room)
+
+
+def ttt_auto_move_if_timed_out(room):
+    if room["phase"] != "playing" or room["t_pause_since"] is not None:
+        return
+    if now() - room["turn_since"] <= room["turn_time"] + TURN_GRACE:
+        return
+    empty = [i for i, v in enumerate(room["t_cells"]) if v is None]
+    if empty:
+        ttt_place(room, room["order"][room["turn"]], random.choice(empty), auto=True)
+        touch(room)
+
+
+def ttt_place(room, p, cell, auto=False):
+    mark = "X" if room["order"].index(p) == (room["t_round"] - 1) % 2 else "O"
+    room["t_cells"][cell] = mark
+    room["t_last"] = cell
+    name = ttt_cell_name(cell, room["t_size"])
+    log(room, f"Time's up - {name} played for {p['name']}" if auto else f"{p['name']} played {name}")
+    line = ttt_win_line(room["t_cells"], room["t_size"], room["t_win"], cell)
+    if line is not None:
+        p["wins"] += 1
+        room["t_line"] = line
+        log(room, f"{p['name']} wins round {room['t_round']}!")
+        ttt_end_round(room)
+    elif None not in room["t_cells"]:
+        room["t_draws"] += 1
+        log(room, f"Round {room['t_round']} is a draw")
+        ttt_end_round(room)
+    else:
+        room["turn"] = 1 - room["turn"]
+        room["turn_since"] = now()
+
+
+def ttt_end_round(room):
+    if room["t_round"] >= room["t_rounds"]:
+        finish_game(room)
+    else:
+        room["t_pause_since"] = now()
+
+
+def ttt_finish(room):
+    room["t_pause_since"] = None
+    in_game = [q for q in room["order"] if not q["left"]]
+    if len(in_game) == 1:
+        in_game[0]["rank"] = 1
+        log(room, f"{in_game[0]['name']} wins - the other player left")
+    elif len(in_game) == 2:
+        a, b = in_game
+        if a["wins"] == b["wins"]:
+            a["rank"] = b["rank"] = 1
+            log(room, f"Match drawn {a['wins']}–{b['wins']}")
+        else:
+            w, l = (a, b) if a["wins"] > b["wins"] else (b, a)
+            w["rank"], l["rank"] = 1, 2
+            log(room, f"{w['name']} wins the match {w['wins']}–{l['wins']}!")
+    log(room, "Game over!")
+
+
+def ttt_view(room):
+    if room["game"] != "tictactoe":
+        return None
+    started = room["phase"] != "lobby" and room["t_round"] > 0
+    return {
+        "size": room["t_size"],
+        "win": room["t_win"],
+        "rounds": room["t_rounds"],
+        "round": room["t_round"] if started else 0,
+        "cells": list(room["t_cells"]) if started else None,
+        "x": room["order"][(room["t_round"] - 1) % 2]["id"]
+             if started and len(room["order"]) == 2 else None,
+        "line": list(room["t_line"]) if room["t_line"] is not None else None,
+        "last": room["t_last"],
+        "draws": room["t_draws"],
+        "pause": room["t_pause_since"] is not None,
+    }
 
 
 def clean_game(g):
@@ -287,6 +491,7 @@ def view(room, me):
     called = room["calledset"] if playing else set()
     n = room["n"]
     src = room["order"] if playing else room["players"]
+    turning = room["phase"] == "playing" and room["t_pause_since"] is None
     players = []
     for q in src:
         lines = count_lines(q["board"], called, n) if playing and q["board"] else 0
@@ -297,6 +502,7 @@ def view(room, me):
             "left": q["left"],
             "letters": min(lines, n),
             "rank": q["rank"],
+            "score": q["wins"],
         })
     return {
         "code": room["code"],
@@ -304,14 +510,15 @@ def view(room, me):
         "n": n,
         "word": room["word"],
         "max": room["max"],
+        "max_limit": max_players_for(room["game"]),
         "turn_time": room["turn_time"],
         "turn_left": round(max(0.0, room["turn_time"] - (now() - room["turn_since"])), 1)
-                     if room["phase"] == "playing" else None,
+                     if turning else None,
         "phase": room["phase"],
         "me": me["id"],
         "host": room["host"],
         "players": players,
-        "turn": room["order"][room["turn"]]["id"] if room["phase"] == "playing" else None,
+        "turn": room["order"][room["turn"]]["id"] if turning else None,
         "called": room["called"],
         "board": me["board"] if playing and not me["pending"] else None,
         "log": room["log"][-8:],
@@ -322,6 +529,7 @@ def view(room, me):
         "queue": room["waiting"].index(me) + 1 if me["pending"] else None,
         "waiting": [{"id": w["id"], "name": w["name"], "online": is_online(w)}
                     for w in room["waiting"]],
+        "ttt": ttt_view(room),
     }
 
 
@@ -330,9 +538,9 @@ def view(room, me):
 def api_create(d):
     name = clean_name(d.get("name"))
     n, word = clean_settings(d.get("n", 5), d.get("word"))
-    max_players = clean_max(d.get("max", DEFAULT_MAX_PLAYERS))
-    turn_time = clean_turn_time(d.get("turn_time", DEFAULT_TURN_TIME))
     game = clean_game(d.get("game"))
+    max_players = clean_max(d.get("max", recommended_max_for(game)), 0, max_players_for(game))
+    turn_time = clean_turn_time(d.get("turn_time", default_turn_time_for(game)))
     code = new_code()
     p = new_player(name)
     ROOMS[code] = {
@@ -343,6 +551,11 @@ def api_create(d):
         "bonus_for": None,  # turn_since of the turn that already got buzz time
         "turn_time": turn_time,
         "game": game,  # None until the host picks one in the lobby
+        "max_pref": max_players,  # host's chosen max, restored when switching games
+        # tic-tac-toe
+        "t_size": 3, "t_win": 3, "t_rounds": TTT_DEFAULT_ROUNDS,
+        "t_round": 0, "t_cells": [], "t_line": None, "t_last": None,
+        "t_draws": 0, "t_pause_since": None,
     }
     return {"code": code, "token": p["token"]}
 
@@ -379,12 +592,22 @@ def act_settings(room, p, d):
     require_host(room, p)
     if room["phase"] != "lobby":
         raise GameError("Settings can only change in the lobby.")
-    n, word = clean_settings(d.get("n"), d.get("word"))
-    if "max" in d:  # optional, so older clients can still change settings
-        room["max"] = clean_max(d.get("max"), len(active_players(room)))
-    if "turn_time" in d:
-        room["turn_time"] = clean_turn_time(d.get("turn_time"))
-    room["n"], room["word"] = n, word
+    # Each group is optional: clients send the settings of the chosen game.
+    bingo = clean_settings(d.get("n"), d.get("word")) if "n" in d or "word" in d else None
+    ttt = clean_ttt(d.get("size", room["t_size"]), d.get("win", room["t_win"]),
+                    d.get("rounds", room["t_rounds"])) \
+        if "size" in d or "win" in d or "rounds" in d else None
+    max_players = clean_max(d.get("max"), len(active_players(room)),
+                            max_players_for(room["game"])) if "max" in d else None
+    turn_time = clean_turn_time(d.get("turn_time")) if "turn_time" in d else None
+    if bingo is not None:
+        room["n"], room["word"] = bingo
+    if ttt is not None:
+        room["t_size"], room["t_win"], room["t_rounds"] = ttt
+    if max_players is not None and max_players != room["max"]:
+        room["max"] = room["max_pref"] = max_players
+    if turn_time is not None:
+        room["turn_time"] = turn_time
 
 
 def act_game(room, p, d):
@@ -392,7 +615,15 @@ def act_game(room, p, d):
     require_host(room, p)
     if room["phase"] != "lobby":
         raise GameError("The game can only change in the lobby.")
-    room["game"] = clean_game(d.get("game"))
+    game = clean_game(d.get("game"))
+    limit, k = max_players_for(game), len(active_players(room))
+    if k > limit:
+        raise GameError(f"{GAME_NAMES.get(game)} is for up to {limit} players. There are {k} in the room.")
+    # Switch to the new game's default turn time, unless the host changed it.
+    if room["turn_time"] == default_turn_time_for(room["game"]):
+        room["turn_time"] = default_turn_time_for(game)
+    room["game"] = game
+    room["max"] = min(room["max_pref"], limit)
 
 
 def act_start(room, p, d):
@@ -404,6 +635,17 @@ def act_start(room, p, d):
     players = [q for q in room["players"] if not q["left"]]
     if len(players) < MIN_PLAYERS:
         raise GameError(f"Need at least {MIN_PLAYERS} players.")
+    if len(players) > max_players_for(room["game"]):
+        raise GameError(f"{GAME_NAMES.get(room['game'])} is for up to "
+                        f"{max_players_for(room['game'])} players.")
+    if room["game"] == "tictactoe":
+        for q in players:
+            q["board"], q["rank"], q["wins"] = None, None, 0
+        order = players[:]
+        random.shuffle(order)
+        room.update(order=order, called=[], calledset=set(), phase="playing", log=[], t_draws=0)
+        ttt_start_round(room, 1)
+        return
     n = room["n"]
     for q in players:
         board = list(range(1, n * n + 1))
@@ -417,7 +659,7 @@ def act_start(room, p, d):
 
 
 def act_call(room, p, d):
-    if room["phase"] != "playing":
+    if room["phase"] != "playing" or room["game"] != "bingo":
         raise GameError("The game is not running.")
     if room["order"][room["turn"]] is not p:
         raise GameError("It's not your turn.")
@@ -451,10 +693,31 @@ def call_number(room, p, num, auto=False):
     maybe_end_or_advance(room)
 
 
+def act_place(room, p, d):
+    """Tic-tac-toe move: put my mark in a cell."""
+    if room["phase"] != "playing" or room["game"] != "tictactoe":
+        raise GameError("The game is not running.")
+    if room["t_pause_since"] is not None:
+        raise GameError("The next round is about to start.")
+    if room["order"][room["turn"]] is not p:
+        raise GameError("It's not your turn.")
+    try:
+        cell = int(d.get("cell"))
+    except (TypeError, ValueError):
+        raise GameError("Pick a cell.")
+    if not 0 <= cell < len(room["t_cells"]):
+        raise GameError("Cell out of range.")
+    if room["t_cells"][cell] is not None:
+        raise GameError("That cell is taken.")
+    ttt_place(room, p, cell)
+
+
 def act_buzz(room, p, d):
     """"Teacher's coming!": vibrate the current player's phone to hurry them."""
     if room["phase"] != "playing":
         raise GameError("The game is not running.")
+    if room["t_pause_since"] is not None:
+        raise GameError("The next round is about to start.")
     target = room["order"][room["turn"]]
     if target is p:
         raise GameError("It's your turn - you can't buzz yourself.")
@@ -520,13 +783,14 @@ def act_leave(room, p, d):
 
 
 def act_restart(room, p, d):
-    require_host(room, p)
+    """"Back to room": anyone can take the room back to the lobby once a game is over."""
     if room["phase"] != "over":
         raise GameError("The game is still running.")
     room["players"] = [q for q in room["players"] if not q["left"]]
     for q in room["players"]:
-        q["board"], q["rank"] = None, None
-    room.update(phase="lobby", order=[], turn=0, called=[], calledset=set(), log=[])
+        q["board"], q["rank"], q["wins"] = None, None, 0
+    room.update(phase="lobby", order=[], turn=0, called=[], calledset=set(), log=[],
+                t_round=0, t_cells=[], t_line=None, t_last=None, t_draws=0, t_pause_since=None)
 
 
 ACTIONS = {
@@ -534,6 +798,7 @@ ACTIONS = {
     "/api/game": act_game,
     "/api/start": act_start,
     "/api/call": act_call,
+    "/api/place": act_place,
     "/api/leave": act_leave,
     "/api/restart": act_restart,
     "/api/accept": act_accept,
@@ -642,7 +907,7 @@ def lan_ips():
 def main():
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
-    print(f"\n  Backbench Bingo server running on port {PORT}")
+    print(f"\n  Backbench server running on port {PORT}")
     print(f"  On this phone:   http://localhost:{PORT}")
     ips = lan_ips()
     for ip in ips:

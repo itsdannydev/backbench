@@ -8,19 +8,46 @@ import 'dart:math';
 const int minN = 5, maxN = 10;
 const int minPlayers = 2;
 const int defaultMaxPlayers = 10; // recommended for phones on a local network
-const int maxPlayersLimit = 30; // highest "max players" a host can choose
+const int maxPlayersLimit = 30; // highest "max players" before a game is chosen
 const int minTurnTime = 5, maxTurnTime = 60;
 const int defaultTurnTime = 10; // seconds a player has to call a number
 const double turnGrace = 0.5; // allowance for network delay before auto-pick
 const double buzzCooldown = 3; // seconds between buzzes from the same player
 const double buzzBonus = 5; // extra seconds the first buzz of a turn gives
 const int maxWaiting = 12; // join requests waiting for the host at once
-const double offlineAfter = 20; // seconds without a poll -> offline
+const double offlineAfter = 6; // seconds without a poll -> offline
+const double offlineGrace = 5; // then this long to reconnect before losing out
 const double waitingDropAfter = 60; // stale join requests are dropped
 const double roomIdleTtl = 3 * 3600; // idle rooms are deleted after 3 hours
 
 /// Ids of the games a host can pick; more to come.
-const List<String> gameIds = ['bingo'];
+const List<String> gameIds = ['bingo', 'tictactoe'];
+
+/// Highest "max players" each game allows.
+const Map<String, int> gameMaxPlayers = {'bingo': 30, 'tictactoe': 2};
+const Map<String, String> gameNames = {
+  'bingo': 'Bingo',
+  'tictactoe': 'Tic-tac-toe',
+};
+
+/// Default seconds per turn for each game.
+const Map<String, int> gameTurnTime = {'bingo': 10, 'tictactoe': 20};
+
+int defaultTurnTimeFor(String? game) => gameTurnTime[game] ?? defaultTurnTime;
+
+int maxPlayersFor(String? game) => gameMaxPlayers[game] ?? maxPlayersLimit;
+
+/// Recommended max for phones on a local network: 10, or less if the game
+/// allows fewer.
+int recommendedMaxFor(String? game) =>
+    min(defaultMaxPlayers, maxPlayersFor(game));
+
+// Tic-tac-toe settings
+const int tttMinSize = 3, tttMaxSize = 7;
+const int tttMinRounds = 2, tttMaxRounds = 10, tttDefaultRounds = 2;
+const double tttRoundPause = 3; // seconds to show a finished round's board
+
+int tttDefaultWin(int size) => size == 3 ? 3 : 4;
 
 String? cleanGame(Object? g) {
   if (g == null || g == '') return null;
@@ -65,6 +92,7 @@ class Player {
   int buzz = 0; // times this player has been buzzed ("teacher's coming!")
   String? buzzFrom; // who buzzed them last
   double buzzedAt = 0; // when this player last buzzed someone (rate limit)
+  int wins = 0; // tic-tac-toe rounds won this match
   Player(this.name);
 
   bool get online => !left && clock() - seen < offlineAfter;
@@ -91,9 +119,20 @@ class Room {
   List<Player> waiting = [];
   final Map<String, String> denied = {}; // token -> message, insertion order
   double? bonusFor; // turnSince of the turn that already got buzz time
+  int maxPref; // host's chosen max, restored when switching games
+
+  // Tic-tac-toe
+  int tSize = 3, tWin = 3, tRounds = tttDefaultRounds;
+  int tRound = 0; // 1-based while playing
+  List<String?> tCells = []; // 'X', 'O' or null
+  List<int>? tLine; // winning cells of the round just finished
+  int? tLast; // last cell played
+  int tDraws = 0;
+  double? tPauseSince; // set between rounds
 
   Room(this.code, this.n, this.word, this.maxPlayers, Player first)
     : host = first.id,
+      maxPref = maxPlayers,
       players = [first];
 
   void touch() {
@@ -180,18 +219,75 @@ int cleanTurnTime(Object? raw) {
   return v;
 }
 
-int cleanMax(Object? raw, [int currentPlayers = 0]) {
+int cleanMax(
+  Object? raw, [
+  int currentPlayers = 0,
+  int limit = maxPlayersLimit,
+]) {
   final v = _pyInt(raw);
   if (v == null) throw GameError('Max players must be a number.');
-  if (v < minPlayers || v > maxPlayersLimit) {
+  if (v < minPlayers || v > limit) {
     throw GameError(
-      'Max players must be between $minPlayers and $maxPlayersLimit.',
+      limit == minPlayers
+          ? 'This game is for exactly $limit players.'
+          : 'Max players must be between $minPlayers and $limit.',
     );
   }
   if (v < currentPlayers) {
     throw GameError('There are already $currentPlayers players in the room.');
   }
   return v;
+}
+
+(int, int, int) cleanTtt(Object? sizeRaw, Object? winRaw, Object? roundsRaw) {
+  final size = _pyInt(sizeRaw);
+  if (size == null) throw GameError('Grid size must be a number.');
+  if (size < tttMinSize || size > tttMaxSize) {
+    throw GameError('Grid size must be between $tttMinSize and $tttMaxSize.');
+  }
+  final win = _pyInt(winRaw);
+  if (win == null) throw GameError('Marks in a row must be a number.');
+  if (win < 3 || win > size) {
+    throw GameError('Marks in a row must be between 3 and $size.');
+  }
+  final rounds = _pyInt(roundsRaw);
+  if (rounds == null ||
+      rounds < tttMinRounds ||
+      rounds > tttMaxRounds ||
+      rounds.isOdd) {
+    throw GameError(
+      'Rounds must be an even number from $tttMinRounds to $tttMaxRounds.',
+    );
+  }
+  return (size, win, rounds);
+}
+
+/// "B2"-style name of a tic-tac-toe cell: column letter, row number.
+String tttCellName(int cell, int size) =>
+    '${String.fromCharCode(65 + cell % size)}${cell ~/ size + 1}';
+
+/// The run of equal marks through [cell] if it is at least [win] long.
+List<int>? tttWinLine(List<String?> cells, int size, int win, int cell) {
+  final mark = cells[cell];
+  if (mark == null) return null;
+  final r0 = cell ~/ size, c0 = cell % size;
+  for (final (dr, dc) in const [(0, 1), (1, 0), (1, 1), (1, -1)]) {
+    final run = [cell];
+    for (final sign in const [-1, 1]) {
+      var r = r0 + dr * sign, c = c0 + dc * sign;
+      while (r >= 0 &&
+          r < size &&
+          c >= 0 &&
+          c < size &&
+          cells[r * size + c] == mark) {
+        run.add(r * size + c);
+        r += dr * sign;
+        c += dc * sign;
+      }
+    }
+    if (run.length >= win) return run..sort();
+  }
+  return null;
 }
 
 int countLines(List<int> board, Set<int> called, int n) {
@@ -290,6 +386,7 @@ class BingoEngine {
 
   void _finishGame(Room room) {
     room.phase = 'over';
+    if (room.game == 'tictactoe') return _tttFinish(room);
     final left = room.competing;
     final ranked = room.rankedCount;
     // Lone player still in: they take the next place.
@@ -308,10 +405,13 @@ class BingoEngine {
   void _skipStuckTurn(Room room) {
     if (room.phase != 'playing') return;
     final cur = room.order[room.turn];
+    // Give a disconnected player [offlineGrace] seconds to come back, counted
+    // from when they were first seen offline (or from the turn's start).
+    final offlineSince = max(room.turnSince, cur.seen + offlineAfter);
     final stuck =
         cur.left ||
         cur.rank != null ||
-        (!cur.online && clock() - room.turnSince > offlineAfter);
+        (!cur.online && clock() - offlineSince >= offlineGrace);
     if (stuck) {
       final before = room.turn;
       _advanceTurn(room);
@@ -326,6 +426,8 @@ class BingoEngine {
   void _autoCallIfTimedOut(Room room) {
     if (room.phase != 'playing') return;
     if (clock() - room.turnSince <= room.turnTime + turnGrace) return;
+    // Disconnected players get skipped (_skipStuckTurn), not a random call.
+    if (!room.order[room.turn].online) return;
     final n = room.n;
     final remaining = [
       for (var x = 1; x <= n * n; x++)
@@ -341,10 +443,159 @@ class BingoEngine {
     room.touch();
   }
 
+  /// Two players left and one has been disconnected for longer than the
+  /// grace period: the one still connected wins.
+  void _forfeitIfDisconnected(Room room) {
+    if (room.phase != 'playing') return;
+    final c = room.competing;
+    if (c.length != 2) return;
+    final lost = c
+        .where(
+          (p) => !p.online && clock() - p.seen >= offlineAfter + offlineGrace,
+        )
+        .toList();
+    if (lost.length != 1) return;
+    final loser = lost.first;
+    final winner = c.firstWhere((p) => !identical(p, loser));
+    room.phase = 'over';
+    room.tPauseSince = null;
+    if (room.game == 'tictactoe') {
+      winner.rank = 1;
+      loser.rank = 2;
+    } else {
+      winner.rank = room.rankedCount + 1;
+    }
+    room.addLog('${loser.name} lost connection - ${winner.name} wins');
+    room.addLog('Game over!');
+    room.touch();
+  }
+
   /// Time-based rules; run on every request since there's no timer thread.
   void _tick(Room room) {
+    _forfeitIfDisconnected(room);
+    if (room.game == 'tictactoe') {
+      _tttNextRoundIfDue(room);
+      _tttAutoMoveIfTimedOut(room);
+      return;
+    }
     _skipStuckTurn(room);
     _autoCallIfTimedOut(room);
+  }
+
+  // ---------------------------------------------------------- tic-tac-toe
+
+  void _tttStartRound(Room room, int round) {
+    final size = room.tSize;
+    room
+      ..tRound = round
+      ..tCells = List<String?>.filled(size * size, null)
+      ..tLine = null
+      ..tLast = null
+      ..tPauseSince = null
+      ..turn = (round - 1) % 2
+      ..turnSince = clock();
+    final starter = room.order[room.turn];
+    room.addLog('Round $round of ${room.tRounds} · ${starter.name} (X) starts');
+  }
+
+  void _tttNextRoundIfDue(Room room) {
+    final since = room.tPauseSince;
+    if (room.phase != 'playing' || since == null) return;
+    if (clock() - since < tttRoundPause) return;
+    _tttStartRound(room, room.tRound + 1);
+    room.touch();
+  }
+
+  void _tttAutoMoveIfTimedOut(Room room) {
+    if (room.phase != 'playing' || room.tPauseSince != null) return;
+    if (clock() - room.turnSince <= room.turnTime + turnGrace) return;
+    final empty = [
+      for (var i = 0; i < room.tCells.length; i++)
+        if (room.tCells[i] == null) i,
+    ];
+    if (empty.isEmpty) return;
+    _tttPlace(
+      room,
+      room.order[room.turn],
+      empty[_rng.nextInt(empty.length)],
+      auto: true,
+    );
+    room.touch();
+  }
+
+  void _tttPlace(Room room, Player p, int cell, {bool auto = false}) {
+    final mark = room.order.indexOf(p) == (room.tRound - 1) % 2 ? 'X' : 'O';
+    room.tCells[cell] = mark;
+    room.tLast = cell;
+    final name = tttCellName(cell, room.tSize);
+    room.addLog(
+      auto
+          ? "Time's up - $name played for ${p.name}"
+          : '${p.name} played $name',
+    );
+    final line = tttWinLine(room.tCells, room.tSize, room.tWin, cell);
+    if (line != null) {
+      p.wins += 1;
+      room.tLine = line;
+      room.addLog('${p.name} wins round ${room.tRound}!');
+      _tttEndRound(room);
+    } else if (!room.tCells.contains(null)) {
+      room.tDraws += 1;
+      room.addLog('Round ${room.tRound} is a draw');
+      _tttEndRound(room);
+    } else {
+      room.turn = 1 - room.turn;
+      room.turnSince = clock();
+    }
+  }
+
+  void _tttEndRound(Room room) {
+    if (room.tRound >= room.tRounds) {
+      _finishGame(room);
+    } else {
+      room.tPauseSince = clock();
+    }
+  }
+
+  void _tttFinish(Room room) {
+    room.tPauseSince = null;
+    final inGame = room.order.where((q) => !q.left).toList();
+    if (inGame.length == 1) {
+      inGame[0].rank = 1;
+      room.addLog('${inGame[0].name} wins - the other player left');
+    } else if (inGame.length == 2) {
+      final a = inGame[0], b = inGame[1];
+      if (a.wins == b.wins) {
+        a.rank = 1;
+        b.rank = 1;
+        room.addLog('Match drawn ${a.wins}–${b.wins}');
+      } else {
+        final (w, l) = a.wins > b.wins ? (a, b) : (b, a);
+        w.rank = 1;
+        l.rank = 2;
+        room.addLog('${w.name} wins the match ${w.wins}–${l.wins}!');
+      }
+    }
+    room.addLog('Game over!');
+  }
+
+  Json? _tttView(Room room) {
+    if (room.game != 'tictactoe') return null;
+    final started = room.phase != 'lobby' && room.tRound > 0;
+    return {
+      'size': room.tSize,
+      'win': room.tWin,
+      'rounds': room.tRounds,
+      'round': started ? room.tRound : 0,
+      'cells': started ? List<String?>.of(room.tCells) : null,
+      'x': started && room.order.length == 2
+          ? room.order[(room.tRound - 1) % 2].id
+          : null,
+      'line': room.tLine == null ? null : List<int>.of(room.tLine!),
+      'last': room.tLast,
+      'draws': room.tDraws,
+      'pause': room.tPauseSince != null,
+    };
   }
 
   Json _view(Room room, Player me) {
@@ -352,14 +603,16 @@ class BingoEngine {
     final called = playing ? room.calledSet : <int>{};
     final n = room.n;
     final src = playing ? room.order : room.players;
+    final turning = room.phase == 'playing' && room.tPauseSince == null;
     return {
       'code': room.code,
       'game': room.game,
       'n': n,
       'word': room.word,
       'max': room.maxPlayers,
+      'max_limit': maxPlayersFor(room.game),
       'turn_time': room.turnTime,
-      'turn_left': room.phase == 'playing'
+      'turn_left': turning
           ? (max(0.0, room.turnTime - (clock() - room.turnSince)) * 10)
                     .round() /
                 10
@@ -379,9 +632,10 @@ class BingoEngine {
               n,
             ),
             'rank': q.rank,
+            'score': q.wins,
           },
       ],
-      'turn': room.phase == 'playing' ? room.order[room.turn].id : null,
+      'turn': turning ? room.order[room.turn].id : null,
       'called': List<int>.of(room.called),
       'board': playing && !me.pending ? me.board : null,
       'log': room.log.length > 8
@@ -396,6 +650,7 @@ class BingoEngine {
         for (final w in room.waiting)
           {'id': w.id, 'name': w.name, 'online': w.online},
       ],
+      'ttt': _tttView(room),
     };
   }
 
@@ -404,13 +659,15 @@ class BingoEngine {
   Json create(Json d) {
     final name = cleanName(d['name']);
     final (n, word) = cleanSettings(d.containsKey('n') ? d['n'] : 5, d['word']);
+    final game = cleanGame(d['game']);
     final maxPlayers = cleanMax(
-      d.containsKey('max') ? d['max'] : defaultMaxPlayers,
+      d.containsKey('max') ? d['max'] : recommendedMaxFor(game),
+      0,
+      maxPlayersFor(game),
     );
     final turnTime = cleanTurnTime(
-      d.containsKey('turn_time') ? d['turn_time'] : defaultTurnTime,
+      d.containsKey('turn_time') ? d['turn_time'] : defaultTurnTimeFor(game),
     );
-    final game = cleanGame(d['game']);
     final code = _newCode();
     final p = Player(name);
     rooms[code] = Room(code, n, word, maxPlayers, p)
@@ -454,16 +711,44 @@ class BingoEngine {
     if (room.phase != 'lobby') {
       throw GameError('Settings can only change in the lobby.');
     }
-    final (n, word) = cleanSettings(d['n'], d['word']);
-    // Optional, so older clients can still change settings.
-    if (d.containsKey('max')) {
-      room.maxPlayers = cleanMax(d['max'], room.activePlayers.length);
+    // Each group is optional: clients send the settings of the chosen game.
+    final bingo = d.containsKey('n') || d.containsKey('word')
+        ? cleanSettings(d['n'], d['word'])
+        : null;
+    final ttt =
+        d.containsKey('size') || d.containsKey('win') || d.containsKey('rounds')
+        ? cleanTtt(
+            d.containsKey('size') ? d['size'] : room.tSize,
+            d.containsKey('win') ? d['win'] : room.tWin,
+            d.containsKey('rounds') ? d['rounds'] : room.tRounds,
+          )
+        : null;
+    final maxPlayers = d.containsKey('max')
+        ? cleanMax(
+            d['max'],
+            room.activePlayers.length,
+            maxPlayersFor(room.game),
+          )
+        : null;
+    final turnTime = d.containsKey('turn_time')
+        ? cleanTurnTime(d['turn_time'])
+        : null;
+    if (bingo != null) {
+      room
+        ..n = bingo.$1
+        ..word = bingo.$2;
     }
-    if (d.containsKey('turn_time')) {
-      room.turnTime = cleanTurnTime(d['turn_time']);
+    if (ttt != null) {
+      room
+        ..tSize = ttt.$1
+        ..tWin = ttt.$2
+        ..tRounds = ttt.$3;
     }
-    room.n = n;
-    room.word = word;
+    if (maxPlayers != null && maxPlayers != room.maxPlayers) {
+      room.maxPlayers = maxPlayers;
+      room.maxPref = maxPlayers;
+    }
+    if (turnTime != null) room.turnTime = turnTime;
   }
 
   /// Host picks which game the room plays (lobby only).
@@ -472,7 +757,20 @@ class BingoEngine {
     if (room.phase != 'lobby') {
       throw GameError('The game can only change in the lobby.');
     }
-    room.game = cleanGame(d['game']);
+    final game = cleanGame(d['game']);
+    final limit = maxPlayersFor(game), k = room.activePlayers.length;
+    if (k > limit) {
+      throw GameError(
+        '${gameNames[game]} is for up to $limit players. '
+        'There are $k in the room.',
+      );
+    }
+    // Switch to the new game's default turn time, unless the host changed it.
+    if (room.turnTime == defaultTurnTimeFor(room.game)) {
+      room.turnTime = defaultTurnTimeFor(game);
+    }
+    room.game = game;
+    room.maxPlayers = min(room.maxPref, limit);
   }
 
   void _start(Room room, Player p, Json d) {
@@ -482,6 +780,29 @@ class BingoEngine {
     final players = room.players.where((q) => !q.left).toList();
     if (players.length < minPlayers) {
       throw GameError('Need at least $minPlayers players.');
+    }
+    if (players.length > maxPlayersFor(room.game)) {
+      throw GameError(
+        '${gameNames[room.game]} is for up to '
+        '${maxPlayersFor(room.game)} players.',
+      );
+    }
+    if (room.game == 'tictactoe') {
+      for (final q in players) {
+        q
+          ..board = null
+          ..rank = null
+          ..wins = 0;
+      }
+      room
+        ..order = (List.of(players)..shuffle(_rng))
+        ..called = []
+        ..calledSet = {}
+        ..phase = 'playing'
+        ..log = []
+        ..tDraws = 0;
+      _tttStartRound(room, 1);
+      return;
     }
     final n = room.n;
     for (final q in players) {
@@ -500,7 +821,9 @@ class BingoEngine {
   }
 
   void _call(Room room, Player p, Json d) {
-    if (room.phase != 'playing') throw GameError('The game is not running.');
+    if (room.phase != 'playing' || room.game != 'bingo') {
+      throw GameError('The game is not running.');
+    }
     if (!identical(room.order[room.turn], p)) {
       throw GameError("It's not your turn.");
     }
@@ -541,9 +864,32 @@ class BingoEngine {
     _maybeEndOrAdvance(room);
   }
 
+  /// Tic-tac-toe move: put my mark in a cell.
+  void _place(Room room, Player p, Json d) {
+    if (room.phase != 'playing' || room.game != 'tictactoe') {
+      throw GameError('The game is not running.');
+    }
+    if (room.tPauseSince != null) {
+      throw GameError('The next round is about to start.');
+    }
+    if (!identical(room.order[room.turn], p)) {
+      throw GameError("It's not your turn.");
+    }
+    final cell = _pyInt(d['cell']);
+    if (cell == null) throw GameError('Pick a cell.');
+    if (cell < 0 || cell >= room.tCells.length) {
+      throw GameError('Cell out of range.');
+    }
+    if (room.tCells[cell] != null) throw GameError('That cell is taken.');
+    _tttPlace(room, p, cell);
+  }
+
   /// "Teacher's coming!": vibrate the current player's phone to hurry them.
   void _buzz(Room room, Player p, Json d) {
     if (room.phase != 'playing') throw GameError('The game is not running.');
+    if (room.tPauseSince != null) {
+      throw GameError('The next round is about to start.');
+    }
     final target = room.order[room.turn];
     if (identical(target, p)) {
       throw GameError("It's your turn - you can't buzz yourself.");
@@ -623,16 +969,24 @@ class BingoEngine {
     return false;
   }
 
+  /// "Back to room": anyone can take the room back to the lobby once a game
+  /// is over.
   void _restart(Room room, Player p, Json d) {
-    _requireHost(room, p);
     if (room.phase != 'over') throw GameError('The game is still running.');
     room.players = room.players.where((q) => !q.left).toList();
     for (final q in room.players) {
       q.board = null;
       q.rank = null;
+      q.wins = 0;
     }
     room
       ..phase = 'lobby'
+      ..tRound = 0
+      ..tCells = []
+      ..tLine = null
+      ..tLast = null
+      ..tDraws = 0
+      ..tPauseSince = null
       ..order = []
       ..turn = 0
       ..called = []
@@ -649,6 +1003,7 @@ class BingoEngine {
       '/api/game' => _game,
       '/api/start' => _start,
       '/api/call' => _call,
+      '/api/place' => _place,
       '/api/leave' => _leave,
       '/api/restart' => _restart,
       '/api/accept' => _accept,
@@ -686,6 +1041,8 @@ class BingoEngine {
           'game': r.game,
           'n': r.n,
           'word': r.word,
+          'size': r.tSize,
+          'rounds': r.tRounds,
         },
     ];
   }

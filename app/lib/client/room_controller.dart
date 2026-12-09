@@ -42,6 +42,7 @@ class RoomController extends ChangeNotifier {
   GameState? state;
   Conn conn = Conn.none;
   int? selected;
+  int? selectedCell; // tic-tac-toe cell picked but not placed yet
   bool overDismissed = false;
   int buzzed = 0; // incremented each time someone buzzes me
   DateTime _lastBuzzSent = DateTime(0);
@@ -153,10 +154,20 @@ class RoomController extends ChangeNotifier {
     state = st;
     if (st.phase == 'lobby') {
       selected = null;
+      selectedCell = null;
       overDismissed = false;
     }
     if (selected != null && (st.called.contains(selected) || !st.myTurn)) {
       selected = null;
+    }
+    final cells = st.ttt?.cells;
+    final cell = selectedCell;
+    if (cell != null &&
+        (!st.myTurn ||
+            cells == null ||
+            cell >= cells.length ||
+            cells[cell] != null)) {
+      selectedCell = null;
     }
     final wasMyTurn =
         prev != null && prev.phase == 'playing' && prev.turn == st.me;
@@ -229,6 +240,33 @@ class RoomController extends ChangeNotifier {
     await act('/api/call', {'num': n});
   }
 
+  /// Tic-tac-toe: first tap picks a cell, second tap (or Place) plays it.
+  void tapTttCell(int cell) {
+    final st = state;
+    final cells = st?.ttt?.cells;
+    if (st == null || st.phase != 'playing' || cells == null) return;
+    if (cells[cell] != null) return;
+    if (st.ttt!.pause) return;
+    if (!st.myTurn) {
+      toast('Wait for your turn');
+      return;
+    }
+    if (selectedCell == cell) {
+      placeSelected();
+      return;
+    }
+    selectedCell = cell;
+    notifyListeners();
+  }
+
+  Future<void> placeSelected() async {
+    final c = selectedCell;
+    if (c == null) return;
+    selectedCell = null;
+    notifyListeners();
+    await act('/api/place', {'cell': c});
+  }
+
   /// "Teacher's coming!": buzz the player whose turn it is.
   Future<void> buzzCurrent() async {
     if (DateTime.now().difference(_lastBuzzSent).inSeconds < 3) {
@@ -262,6 +300,7 @@ class RoomController extends ChangeNotifier {
     session = null;
     state = null;
     selected = null;
+    selectedCell = null;
     overDismissed = false;
     conn = Conn.none;
     _saveSession(null);

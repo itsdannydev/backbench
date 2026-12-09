@@ -9,9 +9,10 @@ import 'package:share_plus/share_plus.dart';
 
 import 'theme.dart';
 
-/// The invite message sent with the QR image.
-String inviteText(String roomUrl, String code) =>
-    '''🎉 Join my Bingo game on Backbench!
+/// The invite message sent with the QR image. [game] is the game's name,
+/// or null if the host hasn't picked one yet.
+String inviteText(String roomUrl, String code, [String? game]) =>
+    '''🎉 Join my ${game == null ? '' : '$game '}game on Backbench!
 
 1. Connect to the same Wi-Fi or hotspot as me
 2. Open this link: $roomUrl
@@ -21,23 +22,23 @@ Room code: $code''';
 
 /// Shares a QR image + link + invite text (WhatsApp, Telegram, SMS…).
 /// On Linux, where files can't be shared, copies the text instead.
-Future<void> shareInvite(String baseUrl, String code) async {
+Future<void> shareInvite(String baseUrl, String code, [String? game]) async {
   final roomUrl = '$baseUrl/?room=$code';
-  final text = inviteText(roomUrl, code);
+  final text = inviteText(roomUrl, code, game);
   if (!Platform.isAndroid && !Platform.isIOS) {
     await Clipboard.setData(ClipboardData(text: text));
     toast('Invite copied. Paste it into any chat.');
     return;
   }
   try {
-    final png = await inviteImage(roomUrl, code);
+    final png = await inviteImage(roomUrl, code, game);
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/bingo_room_$code.png');
     await file.writeAsBytes(png, flush: true);
     await SharePlus.instance.share(
       ShareParams(
         text: text,
-        subject: 'Join my Bingo game',
+        subject: 'Join my ${game == null ? '' : '$game '}game',
         files: [XFile(file.path, mimeType: 'image/png')],
       ),
     );
@@ -61,7 +62,11 @@ Future<void> shareInvite(String baseUrl, String code) async {
 
 /// A shareable card: title, QR code, room code and address, on white so it
 /// scans well from another phone's screen.
-Future<Uint8List> inviteImage(String roomUrl, String code) async {
+Future<Uint8List> inviteImage(
+  String roomUrl,
+  String code, [
+  String? game,
+]) async {
   const w = 720.0, qr = 560.0, h = 980.0;
   final rec = ui.PictureRecorder();
   final canvas = Canvas(rec, const Rect.fromLTWH(0, 0, w, h));
@@ -97,7 +102,12 @@ Future<Uint8List> inviteImage(String roomUrl, String code) async {
     tp.paint(canvas, Offset((w - tp.width) / 2, y));
   }
 
-  text('Join my BINGO game!', 50, 44, weight: FontWeight.w900);
+  text(
+    game == null ? 'Join my game!' : 'Join my ${game.toUpperCase()} game!',
+    50,
+    44,
+    weight: FontWeight.w900,
+  );
   canvas.save();
   canvas.translate((w - qr) / 2, 130);
   QrPainter(

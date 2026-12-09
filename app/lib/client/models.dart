@@ -5,13 +5,39 @@ class PlayerView {
   final bool online, left;
   final int letters;
   final int? rank;
+  final int score; // tic-tac-toe rounds won
   PlayerView.fromJson(Map<String, dynamic> j)
     : id = '${j['id']}',
       name = '${j['name']}',
       online = j['online'] == true,
       left = j['left'] == true,
       letters = (j['letters'] as num?)?.toInt() ?? 0,
-      rank = (j['rank'] as num?)?.toInt();
+      rank = (j['rank'] as num?)?.toInt(),
+      score = (j['score'] as num?)?.toInt() ?? 0;
+}
+
+/// Tic-tac-toe part of the state (null for other games).
+class TttView {
+  final int size, win, rounds, round, draws;
+  final List<String?>? cells; // 'X', 'O' or null; null in the lobby
+  final String? x; // id of the player who is X this round
+  final List<int>? line; // winning cells of the round just finished
+  final int? last;
+  final bool pause; // between rounds
+  TttView.fromJson(Map<String, dynamic> j)
+    : size = (j['size'] as num).toInt(),
+      win = (j['win'] as num).toInt(),
+      rounds = (j['rounds'] as num).toInt(),
+      round = (j['round'] as num?)?.toInt() ?? 0,
+      draws = (j['draws'] as num?)?.toInt() ?? 0,
+      cells = (j['cells'] as List?)?.map((e) => e as String?).toList(),
+      x = j['x'] as String?,
+      line = (j['line'] as List?)?.map((e) => (e as num).toInt()).toList(),
+      last = (j['last'] as num?)?.toInt(),
+      pause = j['pause'] == true;
+
+  /// My mark this round, if I'm playing.
+  String markOf(String id) => id == x ? 'X' : 'O';
 }
 
 class WaitingView {
@@ -30,6 +56,7 @@ class GameState {
   final String? game;
   final int n, v;
   final int max; // max players the host allows
+  final int maxLimit; // highest max the chosen game allows
   final int turnTime; // seconds per turn
   final double? turnLeft; // seconds left in the current turn (while playing)
   final List<PlayerView> players;
@@ -44,6 +71,7 @@ class GameState {
   final List<WaitingView> waiting;
   final int buzz; // times I've been buzzed ("teacher's coming!")
   final String? buzzFrom;
+  final TttView? ttt;
 
   GameState.fromJson(Map<String, dynamic> j)
     : code = '${j['code']}',
@@ -51,6 +79,7 @@ class GameState {
       game = j.containsKey('game') ? j['game'] as String? : 'bingo',
       n = (j['n'] as num).toInt(),
       max = (j['max'] as num?)?.toInt() ?? 10,
+      maxLimit = (j['max_limit'] as num?)?.toInt() ?? 30,
       turnTime = (j['turn_time'] as num?)?.toInt() ?? 10,
       turnLeft = (j['turn_left'] as num?)?.toDouble(),
       word = '${j['word']}',
@@ -73,7 +102,10 @@ class GameState {
       waiting = [
         for (final w in (j['waiting'] as List? ?? const []))
           WaitingView.fromJson(w as Map<String, dynamic>),
-      ];
+      ],
+      ttt = j['ttt'] is Map
+          ? TttView.fromJson(j['ttt'] as Map<String, dynamic>)
+          : null;
 
   bool get isHost => host == me;
   bool get isWaiting => status == 'waiting';

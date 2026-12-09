@@ -17,7 +17,8 @@ const String _queryTag = 'backbench-find';
 
 class DiscoveredRoom {
   final String code, host, word, phase;
-  final int players, waiting, max, n;
+  final String? game;
+  final int players, waiting, max, n, size;
   DiscoveredRoom(
     this.code,
     this.host,
@@ -26,8 +27,10 @@ class DiscoveredRoom {
     this.max,
     this.phase,
     this.n,
-    this.word,
-  );
+    this.word, {
+    this.game,
+    this.size = 3,
+  });
 }
 
 class DiscoveredServer {
@@ -163,6 +166,9 @@ class DiscoveryListener {
               '${r['phase'] ?? 'lobby'}',
               (r['n'] as num?)?.toInt() ?? 5,
               '${r['word']}',
+              // Older hosts don't send a game: they only had Bingo.
+              game: r.containsKey('game') ? r['game'] as String? : 'bingo',
+              size: (r['size'] as num?)?.toInt() ?? 3,
             ),
       ];
       final ip = dg.address.address;
