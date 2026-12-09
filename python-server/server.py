@@ -37,6 +37,11 @@ OFFLINE_AFTER = 6           # seconds without a poll -> player counts as offline
 OFFLINE_GRACE = 5           # then this long to reconnect before losing out
 WAITING_DROP_AFTER = 60     # join requests that stop polling are dropped
 ROOM_IDLE_TTL = 3 * 3600    # idle rooms are deleted after 3 hours
+# First app build whose client handles per-player "Back to room" and the
+# start countdown. Clients send their build number with every request;
+# 1.0.0 sent none (counted as 0). A feature that needs client support
+# compares against the build that introduced it.
+BACK_TO_ROOM_BUILD = 1
 START_COUNTDOWN = 3         # wait this long for players still on results
 
 GAMES = ("bingo", "tictactoe")  # ids of the games a host can pick
@@ -207,7 +212,24 @@ def new_player(name):
         # Back in the room after the last game ("Back to room" / "Go now").
         # Everyone is reset to False when a game ends.
         "back": True,
+        # The app build the player's client reported; 0 = sent nothing (1.0.0).
+        "build": 0,
     }
+
+
+def note_build(p, build):
+    """Remembers the build a client reported (ignored if missing or garbled)."""
+    try:
+        b = int(build)
+    except (TypeError, ValueError):
+        return
+    if b >= 0:
+        p["build"] = b
+
+
+def handles_back(p):
+    """Whether the client handles per-player "Back to room" and the countdown."""
+    return p["build"] >= BACK_TO_ROOM_BUILD
 
 
 def get_room(code):
@@ -628,6 +650,9 @@ def tour_score(room):
 def view(room, me):
     """State as seen by `me`. Waiting players get the same shape with
     status "waiting", their queue position and no board."""
+    # Old clients don't know "starting": they stay where the start came from.
+    phase = (room["start_from"] if room["phase"] == "starting" and not handles_back(me)
+             else room["phase"])
     playing = room["phase"] in ("playing", "over")
     called = room["calledset"] if playing else set()
     n = room["n"]
@@ -656,10 +681,10 @@ def view(room, me):
         "turn_time": room["turn_time"],
         "turn_left": round(max(0.0, room["turn_time"] - (now() - room["turn_since"])), 1)
                      if turning else None,
-        "phase": room["phase"],
+        "phase": phase,
         "start_left": round(max(0.0, room["start_at"] - now()), 1)
-                      if room["phase"] == "starting" else None,
-        "start_from": room["start_from"] if room["phase"] == "starting" else None,
+                      if phase == "starting" else None,
+        "start_from": room["start_from"] if phase == "starting" else None,
         "back": me["back"],
         "me": me["id"],
         "host": room["host"],
@@ -690,6 +715,7 @@ def api_create(d):
     turn_time = clean_turn_time(d.get("turn_time", default_turn_time_for(game)))
     code = new_code()
     p = new_player(name)
+    note_build(p, d.get("build"))
     ROOMS[code] = {
         "code": code, "n": n, "word": word, "phase": "lobby", "host": p["id"],
         "players": [p], "order": [], "turn": 0, "turn_since": 0,
@@ -724,16 +750,18 @@ def api_join(d):
     if len(room["waiting"]) >= MAX_WAITING:
         raise GameError("Too many people are waiting. Try again later.")
     p = new_player(name)
+    note_build(p, d.get("build"))
     p["pending"] = True
     room["waiting"].append(p)
     touch(room)
     return {"code": room["code"], "token": p["token"]}
 
 
-def api_state(code, token):
+def api_state(code, token, build=None):
     room = get_room(code)
     p = get_player(room, token)
     p["seen"] = now()
+    note_build(p, build)
     purge_waiting(room)
     tick(room)
     after_update(room)
@@ -1087,7 +1115,7 @@ def after_update(room):
     if room["phase"] == "over" and not room["over_marked"]:
         room["over_marked"] = True
         for q in room["players"]:
-            q["back"] = False
+            q["back"] = not handles_back(q)  # old clients never tap "Back to room"
     elif room["phase"] != "over":
         room["over_marked"] = False
     tour_score(room)
@@ -1129,6 +1157,7 @@ def run_action(path, d):
     room = get_room(d.get("code"))
     p = get_player(room, d.get("token"))
     p["seen"] = now()
+    note_build(p, d.get("build"))
     if p["pending"] and fn is not act_leave:
         raise GameError("Wait for the host to let you in.", 403)
     purge_waiting(room)
@@ -1182,7 +1211,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(200, body, "text/html; charset=utf-8")
         if u.path == "/api/state":
             q = parse_qs(u.query)
-            return self.api(lambda: api_state(q.get("code", [""])[0], q.get("token", [""])[0]))
+            return self.api(lambda: api_state(q.get("code", [""])[0], q.get("token", [""])[0],
+                                              q.get("build", [None])[0]))
         self.send_body(404, b"Not found", "text/plain")
 
     def do_POST(self):

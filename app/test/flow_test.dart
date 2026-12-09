@@ -13,9 +13,10 @@ void main() {
       var t = 1000.0;
       clock = () => t;
       final e = BingoEngine();
-      final c = e.create({'name': 'Host'});
+      final c = e.create({'build': 1, 'name': 'Host'});
       final code = c['code'] as String, host = c['token'] as String;
-      final bob = e.join({'code': code, 'name': 'Bob'})['token'] as String;
+      final bob =
+          e.join({'build': 1, 'code': code, 'name': 'Bob'})['token'] as String;
       final bobId = e.state(code, bob)['me'];
       Map<String, dynamic> act(
         String tok,

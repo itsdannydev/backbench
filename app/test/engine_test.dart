@@ -15,7 +15,7 @@ void main() {
   Map<String, dynamic> st(String code, String tok) => e.state(code, tok);
 
   ({String code, List<String> toks}) room(int players) {
-    final c = e.create({'name': 'P0'});
+    final c = e.create({'build': 1, 'name': 'P0'});
     final toks = [c['token'] as String];
     e.runAction('/api/game', {
       'code': c['code'],
@@ -23,7 +23,9 @@ void main() {
       'game': 'bingo',
     });
     for (var i = 1; i < players; i++) {
-      final tok = e.join({'code': c['code'], 'name': 'P$i'})['token'] as String;
+      final tok =
+          e.join({'build': 1, 'code': c['code'], 'name': 'P$i'})['token']
+              as String;
       final id = e.state(c['code'], tok)['me'];
       e.runAction('/api/accept', {
         'code': c['code'],
@@ -103,7 +105,7 @@ void main() {
   test('lobbySummaries lists every room with phase and waiting count', () {
     final a = room(2);
     final b = room(1);
-    e.join({'code': b.code, 'name': 'Wanda'});
+    e.join({'build': 1, 'code': b.code, 'name': 'Wanda'});
     e.runAction('/api/start', {'code': a.code, 'token': a.toks[0]});
     final s = {for (final r in e.lobbySummaries()) r['code']: r};
     expect(s[a.code]!['phase'], 'playing');
@@ -115,7 +117,11 @@ void main() {
   group('join approval', () {
     test('join waits until the host accepts', () {
       final r = room(1);
-      final tok = e.join({'code': r.code, 'name': 'Wanda'})['token'];
+      final tok = e.join({
+        'build': 1,
+        'code': r.code,
+        'name': 'Wanda',
+      })['token'];
       var me = st(r.code, tok);
       expect(me['status'], 'waiting');
       expect(me['queue'], 1);
@@ -143,7 +149,11 @@ void main() {
 
     test('declined player is told why', () {
       final r = room(1);
-      final tok = e.join({'code': r.code, 'name': 'Wanda'})['token'];
+      final tok = e.join({
+        'build': 1,
+        'code': r.code,
+        'name': 'Wanda',
+      })['token'];
       final id = st(r.code, tok)['me'];
       e.runAction('/api/reject', {
         'code': r.code,
@@ -167,7 +177,7 @@ void main() {
     test('can request during a game; accepted only in the lobby', () {
       final r = room(2);
       e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
-      final tok = e.join({'code': r.code, 'name': 'Late'})['token'];
+      final tok = e.join({'build': 1, 'code': r.code, 'name': 'Late'})['token'];
       final id = st(r.code, tok)['me'];
       expect(
         () => e.runAction('/api/accept', {
@@ -187,8 +197,8 @@ void main() {
 
     test('cancel removes the request; stale requests expire', () {
       final r = room(1);
-      final a = e.join({'code': r.code, 'name': 'A'})['token'];
-      e.join({'code': r.code, 'name': 'B'});
+      final a = e.join({'build': 1, 'code': r.code, 'name': 'A'})['token'];
+      e.join({'build': 1, 'code': r.code, 'name': 'B'});
       expect(e.runAction('/api/leave', {'code': r.code, 'token': a}), {
         'gone': true,
       });
@@ -199,13 +209,13 @@ void main() {
 
     test('names must be unique across players and waiting list', () {
       final r = room(1);
-      e.join({'code': r.code, 'name': 'Wanda'});
+      e.join({'build': 1, 'code': r.code, 'name': 'Wanda'});
       expect(
-        () => e.join({'code': r.code, 'name': 'wanda'}),
+        () => e.join({'build': 1, 'code': r.code, 'name': 'wanda'}),
         throwsA(isA<GameError>()),
       );
       expect(
-        () => e.join({'code': r.code, 'name': 'p0'}),
+        () => e.join({'build': 1, 'code': r.code, 'name': 'p0'}),
         throwsA(isA<GameError>()),
       );
     });
@@ -213,17 +223,17 @@ void main() {
     test('room and waiting line are capped', () {
       final r = room(defaultMaxPlayers);
       expect(
-        () => e.join({'code': r.code, 'name': 'X'}),
+        () => e.join({'build': 1, 'code': r.code, 'name': 'X'}),
         throwsA(
           isA<GameError>().having((x) => x.message, 'msg', 'Room is full.'),
         ),
       );
       final r2 = room(1);
       for (var i = 0; i < maxWaiting; i++) {
-        e.join({'code': r2.code, 'name': 'W$i'});
+        e.join({'build': 1, 'code': r2.code, 'name': 'W$i'});
       }
       expect(
-        () => e.join({'code': r2.code, 'name': 'X'}),
+        () => e.join({'build': 1, 'code': r2.code, 'name': 'X'}),
         throwsA(isA<GameError>()),
       );
     });
@@ -233,21 +243,21 @@ void main() {
     test('defaults to 10, host can pick 2–30', () {
       final r = room(1);
       expect(st(r.code, r.toks[0])['max'], 10);
-      final c = e.create({'name': 'H', 'max': 30});
+      final c = e.create({'build': 1, 'name': 'H', 'max': 30});
       expect(st(c['code'], c['token'])['max'], 30);
       for (final bad in [1, 31, 'x']) {
         expect(
-          () => e.create({'name': 'H', 'max': bad}),
+          () => e.create({'build': 1, 'name': 'H', 'max': bad}),
           throwsA(isA<GameError>()),
         );
       }
     });
 
     test('room fills at the host\'s limit', () {
-      final c = e.create({'name': 'H', 'max': 3});
+      final c = e.create({'build': 1, 'name': 'H', 'max': 3});
       final code = c['code'] as String, host = c['token'] as String;
       for (final name in ['A', 'B']) {
-        final tok = e.join({'code': code, 'name': name})['token'];
+        final tok = e.join({'build': 1, 'code': code, 'name': name})['token'];
         e.runAction('/api/accept', {
           'code': code,
           'token': host,
@@ -255,7 +265,7 @@ void main() {
         });
       }
       expect(
-        () => e.join({'code': code, 'name': 'C'}),
+        () => e.join({'build': 1, 'code': code, 'name': 'C'}),
         throwsA(
           isA<GameError>().having((x) => x.message, 'm', 'Room is full.'),
         ),
@@ -347,11 +357,11 @@ void main() {
     });
 
     test('host sets turn time 5–60', () {
-      final c = e.create({'name': 'H', 'turn_time': 30});
+      final c = e.create({'build': 1, 'name': 'H', 'turn_time': 30});
       expect(st(c['code'], c['token'])['turn_time'], 30);
       for (final bad in [4, 61, 'x']) {
         expect(
-          () => e.create({'name': 'H', 'turn_time': bad}),
+          () => e.create({'build': 1, 'name': 'H', 'turn_time': bad}),
           throwsA(isA<GameError>()),
         );
       }
@@ -459,9 +469,9 @@ void main() {
 
   group('game choice', () {
     test('a new room has no game and cannot start', () {
-      final c = e.create({'name': 'H'});
+      final c = e.create({'build': 1, 'name': 'H'});
       final code = c['code'] as String, host = c['token'] as String;
-      final tok = e.join({'code': code, 'name': 'A'})['token'];
+      final tok = e.join({'build': 1, 'code': code, 'name': 'A'})['token'];
       e.runAction('/api/accept', {
         'code': code,
         'token': host,
@@ -1033,7 +1043,7 @@ void main() {
         ],
       });
       act(r.code, host, '/api/start');
-      final w = e.join({'code': r.code, 'name': 'Late'})['token'];
+      final w = e.join({'build': 1, 'code': r.code, 'name': 'Late'})['token'];
       final id = st(r.code, w)['me'];
       expect(
         () => act(r.code, host, '/api/accept', {'id': id}),
@@ -1045,6 +1055,60 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  group('old clients (no build number)', () {
+    // A room with a current host and a 1.0.0 guest that sends no build.
+    ({String code, String host, String old}) mixed() {
+      final c = e.create({'build': 2, 'name': 'Host'});
+      final code = c['code'] as String, host = c['token'] as String;
+      e.runAction('/api/game', {'code': code, 'token': host, 'game': 'bingo'});
+      final old = e.join({'code': code, 'name': 'Old'})['token'] as String;
+      final id = e.state(code, old)['me'];
+      e.runAction('/api/accept', {'code': code, 'token': host, 'id': id});
+      return (code: code, host: host, old: old);
+    }
+
+    test('never waited for, and never see the countdown', () {
+      final r = mixed();
+      e.runAction('/api/start', {'code': r.code, 'token': r.host});
+      e.rooms[r.code]!.phase = 'over';
+      e.state(r.code, r.host); // game over is noticed
+      // Host goes back and starts again: no countdown for an old client.
+      e.runAction('/api/restart', {'code': r.code, 'token': r.host});
+      expect(e.state(r.code, r.old)['phase'], 'lobby'); // follows the room
+      final s = e.runAction('/api/start', {'code': r.code, 'token': r.host});
+      expect(s['phase'], 'playing');
+    });
+
+    test('see the lobby while current clients count down', () {
+      final r = mixed();
+      final bob = e.join({'build': 2, 'code': r.code, 'name': 'Bob'})['token'];
+      final id = e.state(r.code, bob)['me'];
+      e.runAction('/api/accept', {'code': r.code, 'token': r.host, 'id': id});
+      e.runAction('/api/start', {'code': r.code, 'token': r.host});
+      e.rooms[r.code]!.phase = 'over';
+      e.state(r.code, r.host);
+      e.runAction('/api/restart', {'code': r.code, 'token': r.host});
+      // Bob (current) is still on his results, so the host gets a countdown.
+      final s = e.runAction('/api/start', {'code': r.code, 'token': r.host});
+      expect(s['phase'], 'starting');
+      final o = e.state(r.code, r.old);
+      expect(o['phase'], 'lobby');
+      expect(o['start_left'], isNull);
+      expect(e.state(r.code, bob)['phase'], 'starting');
+      t += 3.1;
+      expect(e.state(r.code, r.old)['phase'], 'playing');
+    });
+
+    test('the build number is remembered from any request', () {
+      final r = mixed();
+      expect(e.rooms[r.code]!.players[1].build, 0);
+      e.state(r.code, r.old, '5');
+      expect(e.rooms[r.code]!.players[1].build, 5);
+      e.state(r.code, r.old, 'junk'); // ignored
+      expect(e.rooms[r.code]!.players[1].build, 5);
     });
   });
 

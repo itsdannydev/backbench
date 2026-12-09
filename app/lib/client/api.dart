@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../app_build.dart';
+
 class ApiError implements Exception {
   final String message;
   final int status; // 0 = couldn't reach the server
@@ -16,15 +18,19 @@ class BingoApi {
   final http.Client _client = http.Client();
   BingoApi(this.base);
 
-  Future<Map<String, dynamic>> get(String path) =>
-      _send(() => _client.get(Uri.parse('$base$path')));
+  /// Every request carries this app's build number (see app_build.dart).
+  Future<Map<String, dynamic>> get(String path) => _send(
+    () => _client.get(
+      Uri.parse('$base$path${path.contains('?') ? '&' : '?'}build=$appBuild'),
+    ),
+  );
 
   Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) =>
       _send(
         () => _client.post(
           Uri.parse('$base$path'),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(body),
+          body: jsonEncode({...body, 'build': appBuild}),
         ),
       );
 

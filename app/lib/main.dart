@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_build.dart';
 import 'client/room_controller.dart';
 import 'host/android_bridge.dart';
 import 'host/host_controller.dart';
@@ -12,6 +13,7 @@ import 'ui/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   HostController.initForegroundTask();
+  await loadAppBuild();
   final prefs = await SharedPreferences.getInstance();
   final room = RoomController(prefs);
   final host = HostController(prefs);

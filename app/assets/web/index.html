@@ -641,8 +641,12 @@ let pollTimer = null, inFlight = false;
 let boardKey = '', selected = null, overDismissed = false, settingsDirty = false, qrUrl = '';
 
 // ---------- network
+// The host stamps its app build in here when serving the page; servers use
+// it to tell which features this page supports. Unstamped (server.py) = 1.
+const BUILD = Number('{{BUILD}}') || 1;
 async function api(path, body){
-  const opts = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
+  if (!body) path += (path.includes('?') ? '&' : '?') + 'build=' + BUILD;
+  const opts = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...body, build:BUILD})} : {};
   const r = await fetch(path, opts);
   let data;
   try { data = await r.json(); } catch(e){ data = {error:'Server error'}; }

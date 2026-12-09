@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_build.dart';
 import '../net/discovery.dart';
 import '../net/lan.dart';
 import '../server/bingo_server.dart';
@@ -64,7 +65,7 @@ class HostController extends ChangeNotifier {
     notifyListeners();
     try {
       final html = await loadWebClient();
-      final server = BingoServer(indexHtml: html);
+      final server = BingoServer(indexHtml: html, build: appBuild);
       try {
         await server.start(port);
       } on SocketException {

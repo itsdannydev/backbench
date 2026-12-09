@@ -19,6 +19,18 @@ const double offlineAfter = 6; // seconds without a poll -> offline
 const double offlineGrace = 5; // then this long to reconnect before losing out
 const double waitingDropAfter = 60; // stale join requests are dropped
 const double roomIdleTtl = 3 * 3600; // idle rooms are deleted after 3 hours
+/// First app build whose client handles per-player "Back to room" and the
+/// start countdown. Clients send their build number with every request;
+/// 1.0.0 sent none (counted as 0). A feature that needs client support
+/// compares against the build that introduced it.
+const int backToRoomBuild = 1;
+
+/// Remembers the build a client reported (ignored if missing or garbled).
+void _noteBuild(Player p, Object? build) {
+  final b = build is num ? build.toInt() : int.tryParse('${build ?? ''}');
+  if (b != null && b >= 0) p.build = b;
+}
+
 const double startCountdown = 3; // wait this long for players still on results
 
 /// Ids of the games a host can pick; more to come.
@@ -193,7 +205,14 @@ class Player {
   // Back in the room after the last game (tapped "Back to room" / "Go now").
   // Everyone is reset to false when a game ends.
   bool back = true;
+  // The app build the player's client reported (the "+N" in pubspec.yaml).
+  // 0 = sent nothing: a 1.0.0 client, which predates this field.
+  int build = 0;
   Player(this.name);
+
+  /// Whether this player's client handles per-player "Back to room" and the
+  /// start countdown. Older clients just follow the room, as 1.0.0 did.
+  bool get handlesBack => build >= backToRoomBuild;
 
   bool get online => !left && clock() - seen < offlineAfter;
 }
@@ -716,6 +735,10 @@ class BingoEngine {
   }
 
   Json _view(Room room, Player me) {
+    // Old clients don't know 'starting': they stay where the start came from.
+    final phase = room.phase == 'starting' && !me.handlesBack
+        ? room.startFrom
+        : room.phase;
     final playing = room.phase == 'playing' || room.phase == 'over';
     final called = playing ? room.calledSet : <int>{};
     final n = room.n;
@@ -734,11 +757,11 @@ class BingoEngine {
                     .round() /
                 10
           : null,
-      'phase': room.phase,
-      'start_left': room.phase == 'starting'
+      'phase': phase,
+      'start_left': phase == 'starting'
           ? (max(0.0, room.startAt - clock()) * 10).round() / 10
           : null,
-      'start_from': room.phase == 'starting' ? room.startFrom : null,
+      'start_from': phase == 'starting' ? room.startFrom : null,
       'back': me.back,
       'me': me.id,
       'host': room.host,
@@ -820,6 +843,7 @@ class BingoEngine {
     );
     final code = _newCode();
     final p = Player(name);
+    _noteBuild(p, d['build']);
     rooms[code] = Room(code, n, word, maxPlayers, p)
       ..turnTime = turnTime
       ..game = game;
@@ -842,15 +866,17 @@ class BingoEngine {
       throw GameError('Too many people are waiting. Try again later.');
     }
     final p = Player(name)..pending = true;
+    _noteBuild(p, d['build']);
     room.waiting.add(p);
     room.touch();
     return {'code': room.code, 'token': p.token};
   }
 
-  Json state(Object? code, Object? token) {
+  Json state(Object? code, Object? token, [Object? build]) {
     final room = _getRoom(code);
     final p = _getPlayer(room, token);
     p.seen = clock();
+    _noteBuild(p, build);
     _purgeWaiting(room);
     _tick(room);
     _afterUpdate(room);
@@ -1359,7 +1385,7 @@ class BingoEngine {
     if (room.phase == 'over' && !room.overMarked) {
       room.overMarked = true;
       for (final q in room.players) {
-        q.back = false;
+        q.back = !q.handlesBack; // old clients never tap "Back to room"
       }
     } else if (room.phase != 'over') {
       room.overMarked = false;
@@ -1412,6 +1438,7 @@ class BingoEngine {
     final room = _getRoom(d['code']);
     final p = _getPlayer(room, d['token']);
     p.seen = clock();
+    _noteBuild(p, d['build']);
     if (p.pending && path != '/api/leave') {
       throw GameError('Wait for the host to let you in.', 403);
     }

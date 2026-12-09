@@ -11,8 +11,16 @@ class BingoServer {
   final List<int> indexHtml;
   HttpServer? _http;
 
-  BingoServer({required this.indexHtml, BingoEngine? engine})
-    : engine = engine ?? BingoEngine();
+  /// [build] is stamped into the web page (its `{{BUILD}}` placeholder), so
+  /// browser players report the build of the host they loaded it from.
+  BingoServer({
+    required List<int> indexHtml,
+    int build = 1,
+    BingoEngine? engine,
+  }) : indexHtml = utf8.encode(
+         utf8.decode(indexHtml).replaceFirst('{{BUILD}}', '$build'),
+       ),
+       engine = engine ?? BingoEngine();
 
   int? get port => _http?.port;
   bool get running => _http != null;
@@ -75,7 +83,10 @@ class BingoServer {
       }
       if (path == '/api/state') {
         final q = req.uri.queryParameters;
-        return _api(req, () => engine.state(q['code'] ?? '', q['token'] ?? ''));
+        return _api(
+          req,
+          () => engine.state(q['code'] ?? '', q['token'] ?? '', q['build']),
+        );
       }
       return _send(req, 404, utf8.encode('Not found'), 'text/plain');
     }
