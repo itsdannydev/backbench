@@ -8,4 +8,7 @@ __pycache__/
 *.swp
 .DS_Store
 
+#tmp file used for commit messages
+tmp
+
 # Flutter/Android ignores live in app/.gitignore and app/android/.gitignore
