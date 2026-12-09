@@ -19,6 +19,7 @@ const double offlineAfter = 6; // seconds without a poll -> offline
 const double offlineGrace = 5; // then this long to reconnect before losing out
 const double waitingDropAfter = 60; // stale join requests are dropped
 const double roomIdleTtl = 3 * 3600; // idle rooms are deleted after 3 hours
+const double startCountdown = 3; // wait this long for players still on results
 
 /// Ids of the games a host can pick; more to come.
 const List<String> gameIds = ['bingo', 'tictactoe'];
@@ -51,8 +52,104 @@ int tttDefaultWin(int size) => size == 3 ? 3 : 4;
 
 String? cleanGame(Object? g) {
   if (g == null || g == '') return null;
+  if (g == tournamentId) return tournamentId;
   if (g is! String || !gameIds.contains(g)) throw GameError('Unknown game.');
   return g;
+}
+
+// Tournaments: the host queues up games; each is played in turn and players
+// earn points by their place in it.
+const String tournamentId = 'tournament';
+const int tourMaxGames = 20;
+
+/// Points for a place in one tournament game. 1st-4th are fixed; from 5th
+/// down it's 2, except whoever is (jointly) last gets 0.
+int tourPoints(int place, int lastPlace) => switch (place) {
+  1 => 10,
+  2 => 7,
+  3 => 5,
+  4 => 2,
+  _ => place == lastPlace ? 0 : 2,
+};
+
+/// Competition ranking ("1, 1, 3"): 1 + how many have a strictly better key.
+/// Lower keys are better.
+List<int> placesFor(List<List<int>> keys) {
+  int cmp(List<int> a, List<int> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return a[i].compareTo(b[i]);
+    }
+    return 0;
+  }
+
+  return [for (final k in keys) 1 + keys.where((o) => cmp(o, k) < 0).length];
+}
+
+class TourEntry {
+  String id;
+  final String game;
+  int n = 5, size = 3, win = 3, rounds = tttDefaultRounds;
+  String word = 'BINGO';
+  int turnTime;
+  TourEntry(this.id, this.game) : turnTime = defaultTurnTimeFor(game);
+
+  Json toJson() => {
+    'id': id,
+    'game': game,
+    if (game == 'bingo') ...{'n': n, 'word': word},
+    if (game == 'tictactoe') ...{'size': size, 'win': win, 'rounds': rounds},
+    'turn_time': turnTime,
+  };
+}
+
+/// Parse and check one queued game sent by the host.
+TourEntry cleanTourEntry(Object? raw) {
+  if (raw is! Map) throw GameError('Bad game in the queue.');
+  final game = raw['game'];
+  if (game is! String || !gameIds.contains(game)) {
+    throw GameError('Unknown game in the queue.');
+  }
+  final id = raw['id'];
+  final e = TourEntry(
+    id is String && id.isNotEmpty && id.length <= 12 ? id : _hex(3),
+    game,
+  );
+  if (game == 'bingo') {
+    final (n, word) = cleanSettings(
+      raw.containsKey('n') ? raw['n'] : 5,
+      raw['word'],
+    );
+    e
+      ..n = n
+      ..word = word;
+  } else if (game == 'tictactoe') {
+    final size = raw.containsKey('size') ? raw['size'] : 3;
+    final (sz, win, rounds) = cleanTtt(
+      size,
+      raw.containsKey('win') ? raw['win'] : tttDefaultWin(_pyInt(size) ?? 3),
+      raw.containsKey('rounds') ? raw['rounds'] : tttDefaultRounds,
+    );
+    e
+      ..size = sz
+      ..win = win
+      ..rounds = rounds;
+  }
+  if (raw.containsKey('turn_time')) {
+    e.turnTime = cleanTurnTime(raw['turn_time']);
+  }
+  return e;
+}
+
+class Tour {
+  List<TourEntry> queue = [];
+  int index = -1; // game being played (or just finished); -1 before start
+  int scored = -1; // last game whose points were added
+  bool done = false;
+  final Map<String, int> total = {}; // player id -> points
+  final Map<String, int> gained = {}; // points from the last scored game
+  final Map<String, int> place = {}; // place in the last scored game
+  // Room settings from before the tournament, put back afterwards.
+  late (int, String, int, int, int, int) saved;
 }
 
 class GameError implements Exception {
@@ -93,6 +190,9 @@ class Player {
   String? buzzFrom; // who buzzed them last
   double buzzedAt = 0; // when this player last buzzed someone (rate limit)
   int wins = 0; // tic-tac-toe rounds won this match
+  // Back in the room after the last game (tapped "Back to room" / "Go now").
+  // Everyone is reset to false when a game ends.
+  bool back = true;
   Player(this.name);
 
   bool get online => !left && clock() - seen < offlineAfter;
@@ -105,7 +205,12 @@ class Room {
   int turnTime = defaultTurnTime;
   String word;
   String? game; // null until the host picks one in the lobby
-  String phase = 'lobby'; // lobby | playing | over
+  String phase = 'lobby'; // lobby | starting | playing | over
+  // While 'starting': what to start, where from, and when at the latest.
+  String startKind = 'game'; // game | tour | next
+  String startFrom = 'lobby'; // lobby | over
+  double startAt = 0;
+  bool overMarked = false; // players' "back" flags were reset for this game
   String host;
   List<Player> players;
   List<Player> order = [];
@@ -130,6 +235,8 @@ class Room {
   int tDraws = 0;
   double? tPauseSince; // set between rounds
 
+  Tour? tour; // set while the room's game is a tournament
+
   Room(this.code, this.n, this.word, this.maxPlayers, Player first)
     : host = first.id,
       maxPref = maxPlayers,
@@ -151,6 +258,14 @@ class Room {
   int get rankedCount => order.where((p) => p.rank != null).length;
 
   List<Player> get activePlayers => players.where((p) => !p.left).toList();
+}
+
+/// Highest "max players" the room's game allows. For a tournament, the
+/// smallest of the queued games' limits.
+int roomLimit(Room room) {
+  final t = room.tour;
+  if (t == null) return maxPlayersFor(room.game);
+  return t.queue.fold(maxPlayersLimit, (m, e) => min(m, maxPlayersFor(e.game)));
 }
 
 // ---------------------------------------------------------------- helpers
@@ -472,6 +587,7 @@ class BingoEngine {
 
   /// Time-based rules; run on every request since there's no timer thread.
   void _tick(Room room) {
+    _startIfDue(room);
     _forfeitIfDisconnected(room);
     if (room.game == 'tictactoe') {
       _tttNextRoundIfDue(room);
@@ -581,7 +697,8 @@ class BingoEngine {
 
   Json? _tttView(Room room) {
     if (room.game != 'tictactoe') return null;
-    final started = room.phase != 'lobby' && room.tRound > 0;
+    final started =
+        (room.phase == 'playing' || room.phase == 'over') && room.tRound > 0;
     return {
       'size': room.tSize,
       'win': room.tWin,
@@ -599,7 +716,7 @@ class BingoEngine {
   }
 
   Json _view(Room room, Player me) {
-    final playing = room.phase != 'lobby';
+    final playing = room.phase == 'playing' || room.phase == 'over';
     final called = playing ? room.calledSet : <int>{};
     final n = room.n;
     final src = playing ? room.order : room.players;
@@ -610,7 +727,7 @@ class BingoEngine {
       'n': n,
       'word': room.word,
       'max': room.maxPlayers,
-      'max_limit': maxPlayersFor(room.game),
+      'max_limit': roomLimit(room),
       'turn_time': room.turnTime,
       'turn_left': turning
           ? (max(0.0, room.turnTime - (clock() - room.turnSince)) * 10)
@@ -618,6 +735,11 @@ class BingoEngine {
                 10
           : null,
       'phase': room.phase,
+      'start_left': room.phase == 'starting'
+          ? (max(0.0, room.startAt - clock()) * 10).round() / 10
+          : null,
+      'start_from': room.phase == 'starting' ? room.startFrom : null,
+      'back': me.back,
       'me': me.id,
       'host': room.host,
       'players': [
@@ -633,6 +755,7 @@ class BingoEngine {
             ),
             'rank': q.rank,
             'score': q.wins,
+            'back': q.back,
           },
       ],
       'turn': turning ? room.order[room.turn].id : null,
@@ -651,6 +774,33 @@ class BingoEngine {
           {'id': w.id, 'name': w.name, 'online': w.online},
       ],
       'ttt': _tttView(room),
+      'tour': _tourView(room),
+    };
+  }
+
+  Json? _tourView(Room room) {
+    final t = room.tour;
+    if (t == null) return null;
+    final running = t.index >= 0;
+    return {
+      'queue': [for (final e in t.queue) e.toJson()],
+      'index': t.index,
+      'scored': t.scored == t.index && running,
+      'done': t.done,
+      'standings': running
+          ? [
+              for (final q in room.players)
+                if (t.total.containsKey(q.id))
+                  {
+                    'id': q.id,
+                    'name': q.name,
+                    'left': q.left,
+                    'total': t.total[q.id],
+                    'gained': t.gained[q.id],
+                    'place': t.place[q.id],
+                  },
+            ]
+          : <Json>[],
     };
   }
 
@@ -703,6 +853,7 @@ class BingoEngine {
     p.seen = clock();
     _purgeWaiting(room);
     _tick(room);
+    _afterUpdate(room);
     return _view(room, p);
   }
 
@@ -724,11 +875,7 @@ class BingoEngine {
           )
         : null;
     final maxPlayers = d.containsKey('max')
-        ? cleanMax(
-            d['max'],
-            room.activePlayers.length,
-            maxPlayersFor(room.game),
-          )
+        ? cleanMax(d['max'], room.activePlayers.length, roomLimit(room))
         : null;
     final turnTime = d.containsKey('turn_time')
         ? cleanTurnTime(d['turn_time'])
@@ -758,6 +905,12 @@ class BingoEngine {
       throw GameError('The game can only change in the lobby.');
     }
     final game = cleanGame(d['game']);
+    if (game == tournamentId) {
+      room.tour ??= Tour();
+      room.game = game;
+      room.maxPlayers = min(room.maxPref, roomLimit(room));
+      return;
+    }
     final limit = maxPlayersFor(game), k = room.activePlayers.length;
     if (k > limit) {
       throw GameError(
@@ -769,8 +922,110 @@ class BingoEngine {
     if (room.turnTime == defaultTurnTimeFor(room.game)) {
       room.turnTime = defaultTurnTimeFor(game);
     }
+    room.tour = null;
     room.game = game;
     room.maxPlayers = min(room.maxPref, limit);
+  }
+
+  /// Host replaces the tournament's queue of games (lobby only).
+  void _tourQueue(Room room, Player p, Json d) {
+    _requireHost(room, p);
+    final t = room.tour;
+    if (t == null) throw GameError('Choose Tournament first.');
+    if (room.phase != 'lobby') {
+      throw GameError('The games can only change in the lobby.');
+    }
+    final raw = d['queue'];
+    if (raw is! List) throw GameError('Bad queue.');
+    if (raw.length > tourMaxGames) {
+      throw GameError('A tournament can have up to $tourMaxGames games.');
+    }
+    final queue = [for (final e in raw) cleanTourEntry(e)];
+    final k = room.activePlayers.length;
+    for (final e in queue) {
+      final limit = maxPlayersFor(e.game);
+      if (k > limit) {
+        throw GameError(
+          '${gameNames[e.game]} is for up to $limit players. '
+          'There are $k in the room.',
+        );
+      }
+    }
+    final seen = <String>{};
+    for (final e in queue) {
+      if (!seen.add(e.id)) e.id = _hex(3);
+    }
+    t.queue = queue;
+    room.maxPlayers = min(room.maxPref, roomLimit(room));
+  }
+
+  /// Put a queued game's settings on the room and start it.
+  void _tourStartGame(Room room) {
+    final t = room.tour!;
+    final e = t.queue[t.index];
+    room
+      ..game = e.game
+      ..n = e.n
+      ..word = e.word
+      ..tSize = e.size
+      ..tWin = e.win
+      ..tRounds = e.rounds
+      ..turnTime = e.turnTime;
+    _resetGame(room);
+    _startGame(room, room.activePlayers);
+  }
+
+  /// Once a tournament game is over, add everyone's points for it.
+  void _tourScore(Room room) {
+    final t = room.tour;
+    if (t == null || t.index < 0 || room.phase != 'over') return;
+    // Everyone else left: nothing more to play.
+    if (room.activePlayers.length < 2) t.done = true;
+    if (t.scored == t.index) return;
+    t.scored = t.index;
+    final n = room.n;
+    final inGame = room.order.where((q) => !q.left).toList();
+    // Finished players by their place; the rest (Bingo) by letters crossed.
+    final places = placesFor([
+      for (final q in inGame)
+        [
+          q.rank ?? 1 << 20,
+          q.rank != null || q.board == null
+              ? 0
+              : -min(countLines(q.board!, room.calledSet, n), n),
+        ],
+    ]);
+    final last = places.isEmpty ? 0 : places.reduce(max);
+    t.gained.clear();
+    t.place.clear();
+    for (final (i, q) in inGame.indexed) {
+      final pts = tourPoints(places[i], last);
+      t.place[q.id] = places[i];
+      t.gained[q.id] = pts;
+      t.total[q.id] = (t.total[q.id] ?? 0) + pts;
+    }
+    if (t.index >= t.queue.length - 1 || room.activePlayers.length < 2) {
+      t.done = true;
+    }
+  }
+
+  /// Host starts the next game of the tournament.
+  void _tourNext(Room room, Player p, Json d) {
+    _requireHost(room, p);
+    final t = room.tour;
+    if (t == null || t.index < 0) throw GameError('No tournament is running.');
+    if (room.phase != 'over') throw GameError('The game is still running.');
+    if (t.done) throw GameError('The tournament is over.');
+    if (room.activePlayers.length < 2) {
+      t.done = true;
+      return;
+    }
+    _launch(room, p, 'next', 'over');
+  }
+
+  /// "Go now": I'm ready for the game the host just started.
+  void _ready(Room room, Player p, Json d) {
+    p.back = true;
   }
 
   void _start(Room room, Player p, Json d) {
@@ -781,12 +1036,97 @@ class BingoEngine {
     if (players.length < minPlayers) {
       throw GameError('Need at least $minPlayers players.');
     }
+    final t = room.tour;
+    if (t != null) {
+      if (t.queue.isEmpty) throw GameError('Add a game first.');
+      for (final e in t.queue) {
+        if (players.length > maxPlayersFor(e.game)) {
+          throw GameError(
+            '${gameNames[e.game]} is for up to '
+            '${maxPlayersFor(e.game)} players.',
+          );
+        }
+      }
+      _launch(room, p, 'tour', 'lobby');
+      return;
+    }
     if (players.length > maxPlayersFor(room.game)) {
       throw GameError(
         '${gameNames[room.game]} is for up to '
         '${maxPlayersFor(room.game)} players.',
       );
     }
+    _launch(room, p, 'game', 'lobby');
+  }
+
+  /// Start right away if everyone is back in the room; otherwise give the
+  /// others [startCountdown] seconds (or until they all tap "Go now").
+  void _launch(Room room, Player p, String kind, String from) {
+    p.back = true;
+    room
+      ..startKind = kind
+      ..startFrom = from;
+    if (room.activePlayers.every((q) => q.back)) {
+      _begin(room);
+    } else {
+      room
+        ..phase = 'starting'
+        ..startAt = clock() + startCountdown;
+    }
+  }
+
+  void _startIfDue(Room room) {
+    if (room.phase != 'starting') return;
+    if (clock() >= room.startAt || room.activePlayers.every((q) => q.back)) {
+      _begin(room);
+      room.touch();
+    }
+  }
+
+  void _begin(Room room) {
+    final t = room.tour;
+    if (room.activePlayers.length < minPlayers) {
+      // Everyone else left during the countdown.
+      room.phase = room.startFrom;
+      if (room.startFrom == 'over' && t != null) t.done = true;
+      return;
+    }
+    for (final q in room.players) {
+      q.back = true;
+    }
+    if (room.startKind == 'next' && t != null) {
+      t.index += 1;
+      _tourStartGame(room);
+    } else if (room.startKind == 'tour' && t != null) {
+      _tourBegin(room);
+    } else {
+      _startGame(room, room.activePlayers);
+    }
+  }
+
+  void _tourBegin(Room room) {
+    final t = room.tour!;
+    t
+      ..index = 0
+      ..scored = -1
+      ..done = false
+      ..saved = (
+        room.n,
+        room.word,
+        room.tSize,
+        room.tWin,
+        room.tRounds,
+        room.turnTime,
+      );
+    t.total
+      ..clear()
+      ..addAll({for (final q in room.activePlayers) q.id: 0});
+    t.gained.clear();
+    t.place.clear();
+    _tourStartGame(room);
+  }
+
+  void _startGame(Room room, List<Player> players) {
     if (room.game == 'tictactoe') {
       for (final q in players) {
         q
@@ -916,7 +1256,11 @@ class BingoEngine {
     _requireHost(room, p);
     final w = _findWaiting(room, d['id']);
     if (room.phase != 'lobby') {
-      throw GameError('You can let people in once this game ends.');
+      throw GameError(
+        room.tour != null
+            ? 'You can let people in after the tournament.'
+            : 'You can let people in once this game ends.',
+      );
     }
     if (room.activePlayers.length >= room.maxPlayers) {
       throw GameError('Room is full.');
@@ -944,7 +1288,8 @@ class BingoEngine {
       room.touch();
       return true;
     }
-    if (room.phase == 'lobby') {
+    if (room.phase == 'lobby' ||
+        (room.phase == 'starting' && room.startFrom == 'lobby')) {
       room.players.remove(p);
     } else {
       p.left = true;
@@ -971,16 +1316,65 @@ class BingoEngine {
 
   /// "Back to room": anyone can take the room back to the lobby once a game
   /// is over.
+  ///
+  /// Only the player who taps it goes back: the others keep seeing their
+  /// results until they tap it too.
   void _restart(Room room, Player p, Json d) {
+    if (room.phase == 'lobby' || room.phase == 'starting') {
+      p.back = true;
+      return;
+    }
     if (room.phase != 'over') throw GameError('The game is still running.');
+    final t = room.tour;
+    if (t != null && t.index >= 0) {
+      if (!t.done) _requireHost(room, p); // ending a tournament early
+      final (n, word, size, win, rounds, turnTime) = t.saved;
+      room
+        ..game = tournamentId
+        ..n = n
+        ..word = word
+        ..tSize = size
+        ..tWin = win
+        ..tRounds = rounds
+        ..turnTime = turnTime;
+      t
+        ..index = -1
+        ..scored = -1
+        ..done = false;
+      t.total.clear();
+      t.gained.clear();
+      t.place.clear();
+    }
     room.players = room.players.where((q) => !q.left).toList();
+    _resetGame(room);
+    room.phase = 'lobby';
+    room.maxPlayers = min(room.maxPref, roomLimit(room));
+    p.back = true;
+  }
+
+  /// After anything that can change the phase: score tournament games and
+  /// mark everyone as "still on the results" when a game has just ended.
+  void _afterUpdate(Room room) {
+    _startIfDue(room); // e.g. the last player just tapped "Go now"
+    if (room.phase == 'over' && !room.overMarked) {
+      room.overMarked = true;
+      for (final q in room.players) {
+        q.back = false;
+      }
+    } else if (room.phase != 'over') {
+      room.overMarked = false;
+    }
+    _tourScore(room);
+  }
+
+  /// Clear the last game's boards, ranks and log.
+  void _resetGame(Room room) {
     for (final q in room.players) {
       q.board = null;
       q.rank = null;
       q.wins = 0;
     }
     room
-      ..phase = 'lobby'
       ..tRound = 0
       ..tCells = []
       ..tLine = null
@@ -1009,6 +1403,9 @@ class BingoEngine {
       '/api/accept' => _accept,
       '/api/reject' => _reject,
       '/api/buzz' => _buzz,
+      '/api/tour' => _tourQueue,
+      '/api/next' => _tourNext,
+      '/api/ready' => _ready,
       _ => null,
     };
     if (action == null) throw GameError('Unknown endpoint.', 404);
@@ -1020,7 +1417,9 @@ class BingoEngine {
     }
     _purgeWaiting(room);
     _tick(room);
+    _afterUpdate(room);
     if (action(room, p, d) == true) return {'gone': true};
+    _afterUpdate(room);
     room.touch();
     return p.left ? {'gone': true} : _view(room, p);
   }

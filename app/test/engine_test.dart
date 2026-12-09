@@ -839,4 +839,281 @@ void main() {
       expect(s['turn_time'], 30);
     });
   });
+
+  group('tournament', () {
+    Map<String, dynamic> act(
+      String code,
+      String tok,
+      String path, [
+      Map<String, dynamic> extra = const {},
+    ]) => e.runAction(path, {'code': code, 'token': tok, ...extra});
+
+    test('points by place: 10 7 5 2, then 2 except joint last gets 0', () {
+      List<int> pts(List<int> places) {
+        final last = places.reduce((a, b) => a > b ? a : b);
+        return [for (final p in places) tourPoints(p, last)];
+      }
+
+      expect(pts([1, 2]), [10, 7]);
+      expect(pts([1, 1]), [10, 10]);
+      expect(pts([1, 2, 3]), [10, 7, 5]);
+      expect(pts([1, 2, 3, 4]), [10, 7, 5, 2]);
+      expect(pts([1, 1, 3, 4, 4]), [10, 10, 5, 2, 2]);
+      expect(pts([1, 1, 3, 4, 5, 5]), [10, 10, 5, 2, 0, 0]);
+      expect(pts([1, 2, 3, 4, 5, 6, 7]), [10, 7, 5, 2, 2, 2, 0]);
+      expect(
+        placesFor([
+          [1, 0],
+          [1, 0],
+          [1 << 20, -3],
+          [1 << 20, -3],
+          [1 << 20, -1],
+        ]),
+        [1, 1, 3, 3, 5],
+      );
+    });
+
+    test('queue limits follow the room size', () {
+      final r = room(3);
+      act(r.code, r.toks[0], '/api/game', {'game': 'tournament'});
+      expect(
+        () => act(r.code, r.toks[0], '/api/tour', {
+          'queue': [
+            {'game': 'tictactoe'},
+          ],
+        }),
+        throwsA(isA<GameError>()),
+      );
+      expect(
+        () => act(r.code, r.toks[0], '/api/start'),
+        throwsA(
+          isA<GameError>().having((x) => x.message, 'msg', 'Add a game first.'),
+        ),
+      );
+      final s = act(r.code, r.toks[0], '/api/tour', {
+        'queue': [
+          {'game': 'bingo', 'n': 6, 'word': 'GAMING'},
+          {'game': 'bingo'},
+        ],
+      });
+      final q = s['tour']['queue'] as List;
+      expect(q.length, 2);
+      expect(q[0]['word'], 'GAMING');
+      expect(q[1]['turn_time'], 10);
+      expect(s['max_limit'], 30);
+    });
+
+    test('ttt in the queue caps the room at 2', () {
+      final r = room(2);
+      act(r.code, r.toks[0], '/api/game', {'game': 'tournament'});
+      final s = act(r.code, r.toks[0], '/api/tour', {
+        'queue': [
+          {'game': 'tictactoe', 'size': 4},
+          {'game': 'bingo'},
+        ],
+      });
+      expect(s['max_limit'], 2);
+      expect(s['max'], 2);
+      expect(s['tour']['queue'][0]['win'], 4);
+      expect(s['tour']['queue'][0]['turn_time'], 20);
+    });
+
+    test('a full tournament: games in order, points add up, back to room', () {
+      final r = room(2);
+      final host = r.toks[0];
+      act(r.code, host, '/api/game', {'game': 'tournament'});
+      act(r.code, host, '/api/tour', {
+        'queue': [
+          {'game': 'tictactoe', 'turn_time': 5},
+          {'game': 'bingo', 'turn_time': 5},
+        ],
+      });
+      var s = act(r.code, host, '/api/start');
+      expect(s['game'], 'tictactoe');
+      expect(s['tour']['index'], 0);
+      // Let the timer play every move until the match ends.
+      var guard = 0;
+      while (st(r.code, host)['phase'] == 'playing' && guard++ < 200) {
+        t += 6;
+        for (final tk in r.toks) {
+          st(r.code, tk);
+        }
+      }
+      s = st(r.code, host);
+      expect(s['phase'], 'over');
+      expect(s['tour']['scored'], true);
+      final standings = s['tour']['standings'] as List;
+      final totals = standings.map((x) => x['total']).toList()..sort();
+      expect(totals, anyOf(equals([7, 10]), equals([10, 10])));
+      expect(s['tour']['done'], false);
+      expect(
+        () => act(r.code, r.toks[1], '/api/next'),
+        throwsA(isA<GameError>()),
+      );
+      // Only the host can end it early.
+      expect(
+        () => act(r.code, r.toks[1], '/api/restart'),
+        throwsA(isA<GameError>()),
+      );
+      s = act(r.code, host, '/api/next');
+      // The other player is still on the results: a short countdown.
+      expect(s['phase'], 'starting');
+      expect(s['back'], true);
+      expect(st(r.code, r.toks[1])['back'], false);
+      s = act(r.code, r.toks[1], '/api/ready'); // "Go now"
+      expect(s['phase'], 'playing');
+      expect(s['game'], 'bingo');
+      expect(s['turn_time'], 5);
+      guard = 0;
+      while (st(r.code, host)['phase'] == 'playing' && guard++ < 200) {
+        t += 6;
+        for (final tk in r.toks) {
+          st(r.code, tk);
+        }
+      }
+      s = st(r.code, host);
+      expect(s['tour']['done'], true);
+      final sum = (s['tour']['standings'] as List).fold<int>(
+        0,
+        (a, x) => a + (x['total'] as int),
+      );
+      expect(sum, inInclusiveRange(34, 40)); // two games of 10+7 or 10+10
+      s = act(r.code, r.toks[1], '/api/restart'); // anyone, once it's done
+      expect(s['phase'], 'lobby');
+      expect(s['game'], 'tournament');
+      expect(s['tour']['index'], -1);
+      expect((s['tour']['queue'] as List).length, 2);
+    });
+
+    test('bingo leftovers are placed by letters crossed', () {
+      final r = room(5);
+      final host = r.toks[0];
+      act(r.code, host, '/api/game', {'game': 'tournament'});
+      act(r.code, host, '/api/tour', {
+        'queue': [
+          {'game': 'bingo'},
+        ],
+      });
+      act(r.code, host, '/api/start');
+      final rm = e.rooms[r.code]!;
+      // Fake the end: P0..P2 finished, P3 crossed 2 letters, P4 none.
+      final ps = rm.order;
+      ps[0].rank = 1;
+      ps[1].rank = 1;
+      ps[2].rank = 3;
+      rm.calledSet = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+      ps[3].board = [for (var i = 1; i <= 25; i++) i]; // rows 1-2 done
+      // P4: two called numbers per row and column, off both diagonals.
+      final b = List<int>.filled(25, 0);
+      var called = 1, other = 11;
+      for (var row = 0; row < 5; row++) {
+        for (var col = 0; col < 5; col++) {
+          final c = (col - row + 5) % 5;
+          b[row * 5 + col] = c == 1 || c == 2 ? called++ : other++;
+        }
+      }
+      ps[4].board = b;
+      rm.phase = 'over';
+      final s = st(r.code, host);
+      final by = {for (final x in s['tour']['standings'] as List) x['id']: x};
+      expect([for (final p in ps) by[p.id]['gained']], [10, 10, 5, 2, 0]);
+      expect([for (final p in ps) by[p.id]['place']], [1, 1, 3, 4, 5]);
+      expect(s['tour']['done'], true);
+    });
+
+    test('nobody can be let in until the tournament ends', () {
+      final r = room(2);
+      final host = r.toks[0];
+      act(r.code, host, '/api/game', {'game': 'tournament'});
+      act(r.code, host, '/api/settings', {'max': 5});
+      act(r.code, host, '/api/tour', {
+        'queue': [
+          {'game': 'bingo'},
+          {'game': 'bingo'},
+        ],
+      });
+      act(r.code, host, '/api/start');
+      final w = e.join({'code': r.code, 'name': 'Late'})['token'];
+      final id = st(r.code, w)['me'];
+      expect(
+        () => act(r.code, host, '/api/accept', {'id': id}),
+        throwsA(
+          isA<GameError>().having(
+            (x) => x.message,
+            'msg',
+            'You can let people in after the tournament.',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('back to room is per player', () {
+    Map<String, dynamic> act(
+      String code,
+      String tok,
+      String path, [
+      Map<String, dynamic> extra = const {},
+    ]) => e.runAction(path, {'code': code, 'token': tok, ...extra});
+
+    ({String code, List<String> toks}) finished(int k) {
+      final r = room(k);
+      act(r.code, r.toks[0], '/api/start');
+      e.rooms[r.code]!.phase = 'over';
+      for (final tk in r.toks) {
+        st(r.code, tk); // everyone sees the results
+      }
+      return r;
+    }
+
+    test('only the player who taps it goes back', () {
+      final r = finished(3);
+      expect(
+        [for (final tk in r.toks) st(r.code, tk)['back']],
+        [false, false, false],
+      );
+      var s = act(r.code, r.toks[1], '/api/restart');
+      expect(s['phase'], 'lobby');
+      expect(s['back'], true);
+      expect(st(r.code, r.toks[0])['back'], false); // host still on results
+      s = act(r.code, r.toks[0], '/api/restart');
+      expect(s['back'], true);
+      expect(st(r.code, r.toks[2])['back'], false);
+    });
+
+    test('host starts: laggards get 3s, or start as soon as all are in', () {
+      final r = finished(3);
+      act(r.code, r.toks[0], '/api/restart');
+      var s = act(r.code, r.toks[0], '/api/start');
+      expect(s['phase'], 'starting');
+      expect(s['start_left'], 3);
+      expect(s['start_from'], 'lobby');
+      t += 1;
+      expect(st(r.code, r.toks[1])['phase'], 'starting');
+      act(r.code, r.toks[1], '/api/ready');
+      expect(st(r.code, r.toks[0])['phase'], 'starting'); // P2 still out
+      t += 2.1;
+      s = st(r.code, r.toks[2]);
+      expect(s['phase'], 'playing');
+      expect(s['board'], isNotNull);
+      expect(s['back'], true);
+    });
+
+    test('everyone back: the game starts right away', () {
+      final r = finished(2);
+      act(r.code, r.toks[1], '/api/restart');
+      act(r.code, r.toks[0], '/api/restart');
+      expect(act(r.code, r.toks[0], '/api/start')['phase'], 'playing');
+    });
+
+    test('everyone else leaves during the countdown', () {
+      final r = finished(2);
+      act(r.code, r.toks[0], '/api/restart');
+      act(r.code, r.toks[0], '/api/start');
+      act(r.code, r.toks[1], '/api/leave');
+      final s = st(r.code, r.toks[0]);
+      expect(s['phase'], 'lobby');
+      expect((s['players'] as List).length, 1);
+    });
+  });
 }

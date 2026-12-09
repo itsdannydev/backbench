@@ -37,6 +37,7 @@ OFFLINE_AFTER = 6           # seconds without a poll -> player counts as offline
 OFFLINE_GRACE = 5           # then this long to reconnect before losing out
 WAITING_DROP_AFTER = 60     # join requests that stop polling are dropped
 ROOM_IDLE_TTL = 3 * 3600    # idle rooms are deleted after 3 hours
+START_COUNTDOWN = 3         # wait this long for players still on results
 
 GAMES = ("bingo", "tictactoe")  # ids of the games a host can pick
 GAME_MAX_PLAYERS = {"bingo": 30, "tictactoe": 2}  # highest "max players" per game
@@ -147,6 +148,10 @@ def clean_ttt(size, win, rounds):
     return size, win, rounds
 
 
+def ttt_default_win(size):
+    return 3 if size == 3 else 4
+
+
 def ttt_cell_name(cell, size):
     """"B2"-style name of a tic-tac-toe cell: column letter, row number."""
     return chr(65 + cell % size) + str(cell // size + 1)
@@ -199,6 +204,9 @@ def new_player(name):
         "buzz_from": None,  # name of whoever buzzed them last
         "buzzed_at": 0,     # when this player last buzzed someone (rate limit)
         "wins": 0,          # tic-tac-toe rounds won this match
+        # Back in the room after the last game ("Back to room" / "Go now").
+        # Everyone is reset to False when a game ends.
+        "back": True,
     }
 
 
@@ -371,6 +379,7 @@ def forfeit_if_disconnected(room):
 
 def tick(room):
     """Time-based game rules; run on every request since there's no timer thread."""
+    start_if_due(room)
     forfeit_if_disconnected(room)
     if room["game"] == "tictactoe":
         ttt_next_round_if_due(room)
@@ -460,7 +469,7 @@ def ttt_finish(room):
 def ttt_view(room):
     if room["game"] != "tictactoe":
         return None
-    started = room["phase"] != "lobby" and room["t_round"] > 0
+    started = room["phase"] in ("playing", "over") and room["t_round"] > 0
     return {
         "size": room["t_size"],
         "win": room["t_win"],
@@ -479,15 +488,147 @@ def ttt_view(room):
 def clean_game(g):
     if g is None or g == "":
         return None
+    if g == TOURNAMENT:
+        return g
     if g not in GAMES:
         raise GameError("Unknown game.")
     return g
 
 
+# ---------------------------------------------------------------- tournaments
+# The host queues up games; each is played in turn and players earn points
+# by their place in it.
+
+TOURNAMENT = "tournament"
+TOUR_MAX_GAMES = 20
+
+
+def tour_points(place, last_place):
+    """1st-4th are fixed; from 5th down it's 2, except (joint) last gets 0."""
+    fixed = {1: 10, 2: 7, 3: 5, 4: 2}
+    if place in fixed:
+        return fixed[place]
+    return 0 if place == last_place else 2
+
+
+def places_for(keys):
+    """Competition ranking ("1, 1, 3"): 1 + how many have a strictly better
+    (lower) key."""
+    return [1 + sum(1 for o in keys if o < k) for k in keys]
+
+
+def clean_tour_entry(raw):
+    if not isinstance(raw, dict):
+        raise GameError("Bad game in the queue.")
+    game = raw.get("game")
+    if not isinstance(game, str) or game not in GAMES:
+        raise GameError("Unknown game in the queue.")
+    eid = raw.get("id")
+    e = {"id": eid if isinstance(eid, str) and 0 < len(eid) <= 12 else secrets.token_hex(3),
+         "game": game, "n": 5, "word": "BINGO", "size": 3, "win": 3,
+         "rounds": TTT_DEFAULT_ROUNDS, "turn_time": default_turn_time_for(game)}
+    if game == "bingo":
+        e["n"], e["word"] = clean_settings(raw.get("n", 5), raw.get("word"))
+    elif game == "tictactoe":
+        size = raw.get("size", 3)
+        try:
+            default_win = ttt_default_win(int(size))
+        except (TypeError, ValueError):
+            default_win = 3
+        e["size"], e["win"], e["rounds"] = clean_ttt(
+            size, raw.get("win", default_win), raw.get("rounds", TTT_DEFAULT_ROUNDS))
+    if "turn_time" in raw:
+        e["turn_time"] = clean_turn_time(raw["turn_time"])
+    return e
+
+
+def tour_entry_json(e):
+    out = {"id": e["id"], "game": e["game"]}
+    if e["game"] == "bingo":
+        out.update(n=e["n"], word=e["word"])
+    if e["game"] == "tictactoe":
+        out.update(size=e["size"], win=e["win"], rounds=e["rounds"])
+    out["turn_time"] = e["turn_time"]
+    return out
+
+
+def new_tour():
+    return {"queue": [], "index": -1, "scored": -1, "done": False,
+            "total": {}, "gained": {}, "place": {}, "saved": None}
+
+
+def room_limit(room):
+    """Highest "max players" the room's game allows. For a tournament, the
+    smallest of the queued games' limits."""
+    t = room["tour"]
+    if t is None:
+        return max_players_for(room["game"])
+    return min([MAX_PLAYERS_LIMIT] + [max_players_for(e["game"]) for e in t["queue"]])
+
+
+def tour_view(room):
+    t = room["tour"]
+    if t is None:
+        return None
+    running = t["index"] >= 0
+    return {
+        "queue": [tour_entry_json(e) for e in t["queue"]],
+        "index": t["index"],
+        "scored": t["scored"] == t["index"] and running,
+        "done": t["done"],
+        "standings": [
+            {"id": q["id"], "name": q["name"], "left": q["left"],
+             "total": t["total"][q["id"]], "gained": t["gained"].get(q["id"]),
+             "place": t["place"].get(q["id"])}
+            for q in room["players"] if q["id"] in t["total"]
+        ] if running else [],
+    }
+
+
+def tour_start_game(room):
+    """Put a queued game's settings on the room and start it."""
+    t = room["tour"]
+    e = t["queue"][t["index"]]
+    room.update(game=e["game"], n=e["n"], word=e["word"], t_size=e["size"],
+                t_win=e["win"], t_rounds=e["rounds"], turn_time=e["turn_time"])
+    reset_game(room)
+    start_game(room, active_players(room))
+
+
+def tour_score(room):
+    """Once a tournament game is over, add everyone's points for it."""
+    t = room["tour"]
+    if t is None or t["index"] < 0 or room["phase"] != "over":
+        return
+    # Everyone else left: nothing more to play.
+    if len(active_players(room)) < 2:
+        t["done"] = True
+    if t["scored"] == t["index"]:
+        return
+    t["scored"] = t["index"]
+    n = room["n"]
+    in_game = [q for q in room["order"] if not q["left"]]
+    # Finished players by their place; the rest (Bingo) by letters crossed.
+    places = places_for([
+        (q["rank"], 0) if q["rank"] is not None else
+        (1 << 20, -min(count_lines(q["board"], room["calledset"], n), n) if q["board"] else 0)
+        for q in in_game])
+    last = max(places) if places else 0
+    t["gained"].clear()
+    t["place"].clear()
+    for q, place in zip(in_game, places):
+        pts = tour_points(place, last)
+        t["place"][q["id"]] = place
+        t["gained"][q["id"]] = pts
+        t["total"][q["id"]] = t["total"].get(q["id"], 0) + pts
+    if t["index"] >= len(t["queue"]) - 1 or len(active_players(room)) < 2:
+        t["done"] = True
+
+
 def view(room, me):
     """State as seen by `me`. Waiting players get the same shape with
     status "waiting", their queue position and no board."""
-    playing = room["phase"] != "lobby"
+    playing = room["phase"] in ("playing", "over")
     called = room["calledset"] if playing else set()
     n = room["n"]
     src = room["order"] if playing else room["players"]
@@ -503,6 +644,7 @@ def view(room, me):
             "letters": min(lines, n),
             "rank": q["rank"],
             "score": q["wins"],
+            "back": q["back"],
         })
     return {
         "code": room["code"],
@@ -510,11 +652,15 @@ def view(room, me):
         "n": n,
         "word": room["word"],
         "max": room["max"],
-        "max_limit": max_players_for(room["game"]),
+        "max_limit": room_limit(room),
         "turn_time": room["turn_time"],
         "turn_left": round(max(0.0, room["turn_time"] - (now() - room["turn_since"])), 1)
                      if turning else None,
         "phase": room["phase"],
+        "start_left": round(max(0.0, room["start_at"] - now()), 1)
+                      if room["phase"] == "starting" else None,
+        "start_from": room["start_from"] if room["phase"] == "starting" else None,
+        "back": me["back"],
         "me": me["id"],
         "host": room["host"],
         "players": players,
@@ -530,6 +676,7 @@ def view(room, me):
         "waiting": [{"id": w["id"], "name": w["name"], "online": is_online(w)}
                     for w in room["waiting"]],
         "ttt": ttt_view(room),
+        "tour": tour_view(room),
     }
 
 
@@ -552,10 +699,14 @@ def api_create(d):
         "turn_time": turn_time,
         "game": game,  # None until the host picks one in the lobby
         "max_pref": max_players,  # host's chosen max, restored when switching games
+        # while "starting": what to start, where from, and when at the latest
+        "start_kind": "game", "start_from": "lobby", "start_at": 0,
+        "over_marked": False,  # players' "back" flags were reset for this game
         # tic-tac-toe
         "t_size": 3, "t_win": 3, "t_rounds": TTT_DEFAULT_ROUNDS,
         "t_round": 0, "t_cells": [], "t_line": None, "t_last": None,
         "t_draws": 0, "t_pause_since": None,
+        "tour": None,  # set while the room's game is a tournament
     }
     return {"code": code, "token": p["token"]}
 
@@ -585,6 +736,7 @@ def api_state(code, token):
     p["seen"] = now()
     purge_waiting(room)
     tick(room)
+    after_update(room)
     return view(room, p)
 
 
@@ -598,7 +750,7 @@ def act_settings(room, p, d):
                     d.get("rounds", room["t_rounds"])) \
         if "size" in d or "win" in d or "rounds" in d else None
     max_players = clean_max(d.get("max"), len(active_players(room)),
-                            max_players_for(room["game"])) if "max" in d else None
+                            room_limit(room)) if "max" in d else None
     turn_time = clean_turn_time(d.get("turn_time")) if "turn_time" in d else None
     if bingo is not None:
         room["n"], room["word"] = bingo
@@ -616,14 +768,71 @@ def act_game(room, p, d):
     if room["phase"] != "lobby":
         raise GameError("The game can only change in the lobby.")
     game = clean_game(d.get("game"))
+    if game == TOURNAMENT:
+        if room["tour"] is None:
+            room["tour"] = new_tour()
+        room["game"] = game
+        room["max"] = min(room["max_pref"], room_limit(room))
+        return
     limit, k = max_players_for(game), len(active_players(room))
     if k > limit:
         raise GameError(f"{GAME_NAMES.get(game)} is for up to {limit} players. There are {k} in the room.")
     # Switch to the new game's default turn time, unless the host changed it.
     if room["turn_time"] == default_turn_time_for(room["game"]):
         room["turn_time"] = default_turn_time_for(game)
+    room["tour"] = None
     room["game"] = game
     room["max"] = min(room["max_pref"], limit)
+
+
+def act_tour(room, p, d):
+    """Host replaces the tournament's queue of games (lobby only)."""
+    require_host(room, p)
+    t = room["tour"]
+    if t is None:
+        raise GameError("Choose Tournament first.")
+    if room["phase"] != "lobby":
+        raise GameError("The games can only change in the lobby.")
+    raw = d.get("queue")
+    if not isinstance(raw, list):
+        raise GameError("Bad queue.")
+    if len(raw) > TOUR_MAX_GAMES:
+        raise GameError(f"A tournament can have up to {TOUR_MAX_GAMES} games.")
+    queue = [clean_tour_entry(e) for e in raw]
+    k = len(active_players(room))
+    for e in queue:
+        limit = max_players_for(e["game"])
+        if k > limit:
+            raise GameError(f"{GAME_NAMES[e['game']]} is for up to {limit} players. "
+                            f"There are {k} in the room.")
+    seen = set()
+    for e in queue:
+        if e["id"] in seen:
+            e["id"] = secrets.token_hex(3)
+        seen.add(e["id"])
+    t["queue"] = queue
+    room["max"] = min(room["max_pref"], room_limit(room))
+
+
+def act_next(room, p, d):
+    """Host starts the next game of the tournament."""
+    require_host(room, p)
+    t = room["tour"]
+    if t is None or t["index"] < 0:
+        raise GameError("No tournament is running.")
+    if room["phase"] != "over":
+        raise GameError("The game is still running.")
+    if t["done"]:
+        raise GameError("The tournament is over.")
+    if len(active_players(room)) < 2:
+        t["done"] = True
+        return
+    launch(room, p, "next", "over")
+
+
+def act_ready(room, p, d):
+    """"Go now": I'm ready for the game the host just started."""
+    p["back"] = True
 
 
 def act_start(room, p, d):
@@ -635,9 +844,72 @@ def act_start(room, p, d):
     players = [q for q in room["players"] if not q["left"]]
     if len(players) < MIN_PLAYERS:
         raise GameError(f"Need at least {MIN_PLAYERS} players.")
+    t = room["tour"]
+    if t is not None:
+        if not t["queue"]:
+            raise GameError("Add a game first.")
+        for e in t["queue"]:
+            if len(players) > max_players_for(e["game"]):
+                raise GameError(f"{GAME_NAMES[e['game']]} is for up to "
+                                f"{max_players_for(e['game'])} players.")
+        launch(room, p, "tour", "lobby")
+        return
     if len(players) > max_players_for(room["game"]):
         raise GameError(f"{GAME_NAMES.get(room['game'])} is for up to "
                         f"{max_players_for(room['game'])} players.")
+    launch(room, p, "game", "lobby")
+
+
+def launch(room, p, kind, frm):
+    """Start right away if everyone is back in the room; otherwise give the
+    others START_COUNTDOWN seconds (or until they all tap "Go now")."""
+    p["back"] = True
+    room["start_kind"], room["start_from"] = kind, frm
+    if all(q["back"] for q in active_players(room)):
+        begin(room)
+    else:
+        room["phase"] = "starting"
+        room["start_at"] = now() + START_COUNTDOWN
+
+
+def start_if_due(room):
+    if room["phase"] != "starting":
+        return
+    if now() >= room["start_at"] or all(q["back"] for q in active_players(room)):
+        begin(room)
+        touch(room)
+
+
+def begin(room):
+    t = room["tour"]
+    if len(active_players(room)) < MIN_PLAYERS:
+        # Everyone else left during the countdown.
+        room["phase"] = room["start_from"]
+        if room["start_from"] == "over" and t is not None:
+            t["done"] = True
+        return
+    for q in room["players"]:
+        q["back"] = True
+    if room["start_kind"] == "next" and t is not None:
+        t["index"] += 1
+        tour_start_game(room)
+    elif room["start_kind"] == "tour" and t is not None:
+        tour_begin(room)
+    else:
+        start_game(room, active_players(room))
+
+
+def tour_begin(room):
+    t = room["tour"]
+    t.update(index=0, scored=-1, done=False,
+             saved=(room["n"], room["word"], room["t_size"], room["t_win"],
+                    room["t_rounds"], room["turn_time"]))
+    t["total"] = {q["id"]: 0 for q in active_players(room)}
+    t["gained"], t["place"] = {}, {}
+    tour_start_game(room)
+
+
+def start_game(room, players):
     if room["game"] == "tictactoe":
         for q in players:
             q["board"], q["rank"], q["wins"] = None, None, 0
@@ -741,7 +1013,9 @@ def act_accept(room, p, d):
     require_host(room, p)
     w = find_waiting(room, d.get("id"))
     if room["phase"] != "lobby":
-        raise GameError("You can let people in once this game ends.")
+        raise GameError("You can let people in after the tournament."
+                        if room["tour"] is not None else
+                        "You can let people in once this game ends.")
     if len(active_players(room)) >= room["max"]:
         raise GameError("Room is full.")
     room["waiting"].remove(w)
@@ -763,7 +1037,7 @@ def act_leave(room, p, d):
         room["waiting"].remove(p)
         touch(room)
         return "gone"
-    if room["phase"] == "lobby":
+    if room["phase"] == "lobby" or (room["phase"] == "starting" and room["start_from"] == "lobby"):
         room["players"].remove(p)
     else:
         p["left"] = True
@@ -783,13 +1057,47 @@ def act_leave(room, p, d):
 
 
 def act_restart(room, p, d):
-    """"Back to room": anyone can take the room back to the lobby once a game is over."""
+    """"Back to room": anyone can take the room back to the lobby once a game is over.
+    Only the player who taps it goes back: the others keep seeing their results
+    until they tap it too."""
+    if room["phase"] in ("lobby", "starting"):
+        p["back"] = True
+        return
     if room["phase"] != "over":
         raise GameError("The game is still running.")
+    t = room["tour"]
+    if t is not None and t["index"] >= 0:
+        if not t["done"]:
+            require_host(room, p)  # ending a tournament early
+        n, word, size, win, rounds, turn_time = t["saved"]
+        room.update(game=TOURNAMENT, n=n, word=word, t_size=size, t_win=win,
+                    t_rounds=rounds, turn_time=turn_time)
+        t.update(index=-1, scored=-1, done=False, total={}, gained={}, place={})
     room["players"] = [q for q in room["players"] if not q["left"]]
+    reset_game(room)
+    room["phase"] = "lobby"
+    room["max"] = min(room["max_pref"], room_limit(room))
+    p["back"] = True
+
+
+def after_update(room):
+    """After anything that can change the phase: score tournament games and
+    mark everyone as "still on the results" when a game has just ended."""
+    start_if_due(room)  # e.g. the last player just tapped "Go now"
+    if room["phase"] == "over" and not room["over_marked"]:
+        room["over_marked"] = True
+        for q in room["players"]:
+            q["back"] = False
+    elif room["phase"] != "over":
+        room["over_marked"] = False
+    tour_score(room)
+
+
+def reset_game(room):
+    """Clear the last game's boards, ranks and log."""
     for q in room["players"]:
         q["board"], q["rank"], q["wins"] = None, None, 0
-    room.update(phase="lobby", order=[], turn=0, called=[], calledset=set(), log=[],
+    room.update(order=[], turn=0, called=[], calledset=set(), log=[],
                 t_round=0, t_cells=[], t_line=None, t_last=None, t_draws=0, t_pause_since=None)
 
 
@@ -804,6 +1112,9 @@ ACTIONS = {
     "/api/accept": act_accept,
     "/api/reject": act_reject,
     "/api/buzz": act_buzz,
+    "/api/tour": act_tour,
+    "/api/next": act_next,
+    "/api/ready": act_ready,
 }
 
 
@@ -822,8 +1133,10 @@ def run_action(path, d):
         raise GameError("Wait for the host to let you in.", 403)
     purge_waiting(room)
     tick(room)
+    after_update(room)
     if fn(room, p, d) == "gone":
         return {"gone": True}
+    after_update(room)
     touch(room)
     return view(room, p) if not p["left"] else {"gone": True}
 

@@ -36,6 +36,8 @@ class _RoomScreenState extends State<RoomScreen> {
   int _size = 3, _win = 3, _rounds = 2; // tic-tac-toe
   bool _dirty = false;
   Timer? _applyTimer;
+  List<TourEntry>? _queue; // tournament queue as the host last edited it
+  bool _queueBusy = false;
   int _urlIndex = 0;
 
   int get _wordLen => _word.text.replaceAll(RegExp(r'\s'), '').runes.length;
@@ -61,7 +63,7 @@ class _RoomScreenState extends State<RoomScreen> {
       if (bingo && wordOk) ...{'n': _n, 'word': _word.text},
       if (ttt) ...{'size': _size, 'win': _win, 'rounds': _rounds},
       if (st.maxLimit > 2) 'max': _max.clamp(2, st.maxLimit),
-      'turn_time': _turn,
+      if (st.game != 'tournament') 'turn_time': _turn,
     };
     await room.act('/api/settings', body);
     // Pick up the server's values again (also undoes a rejected change),
@@ -87,23 +89,47 @@ class _RoomScreenState extends State<RoomScreen> {
       body: ListenableBuilder(
         listenable: Listenable.merge([room, host]),
         builder: (context, _) {
-          final st = room.state;
-          if (st == null) return _connecting();
-          if (st.isWaiting) return _waitingRoom(st);
-          if (st.phase == 'lobby') return _lobby(st);
-          final Widget game = switch (st.game) {
-            'tictactoe' when st.ttt != null => _tttGame(st),
-            'bingo' || null => _game(st),
-            _ => _unknownGame(st),
-          };
+          final live = room.state;
+          if (live == null) return _connecting();
+          if (live.isWaiting) return _waitingRoom(live);
+          // My own results stay up until I tap "Back to room".
+          final st = room.shown ?? live;
+          final Widget page = st.phase == 'lobby' || st.phase == 'starting'
+              ? _lobby(st)
+              : _gamePage(st, live);
+          if (live.phase != 'starting') return page;
           return Stack(
             children: [
-              _Shake(trigger: room.buzzed, child: game),
-              if (st.phase == 'over' && !room.overDismissed) _results(st),
+              page,
+              _StartingPopup(state: live, room: room),
             ],
           );
         },
       ),
+    );
+  }
+
+  Widget _gamePage(GameState st, GameState live) {
+    final Widget game = switch (st.game) {
+      'tictactoe' when st.ttt != null => _tttGame(st),
+      'bingo' || null => _game(st),
+      _ => _unknownGame(st),
+    };
+    return Stack(
+      children: [
+        _Shake(trigger: room.buzzed, child: game),
+        if (st.phase == 'over' && !room.overDismissed)
+          st.tour?.running == true
+              ? _TourResults(
+                  key: ValueKey('tour-${st.tour!.index}'),
+                  state: st,
+                  live: live,
+                  room: room,
+                  onLeave: _leave,
+                  gameResult: st.game == 'tictactoe' ? _tttResult(st) : null,
+                )
+              : _results(st),
+      ],
     );
   }
 
@@ -131,6 +157,16 @@ class _RoomScreenState extends State<RoomScreen> {
           ),
         ),
       ),
+      if (room.state?.tour?.running == true && !room.state!.isWaiting) ...[
+        const SizedBox(width: 2),
+        IconButton(
+          tooltip: 'Leaderboard',
+          onPressed: _showLeaderboard,
+          icon: const Icon(Icons.emoji_events_outlined, size: 22),
+          color: C.accent,
+          visualDensity: VisualDensity.compact,
+        ),
+      ],
       if (room.state?.isHost == true && !room.state!.isWaiting) ...[
         const SizedBox(width: 2),
         _RequestsBell(state: room.state!, room: room),
@@ -190,6 +226,8 @@ class _RoomScreenState extends State<RoomScreen> {
     final enough = st.players.length >= 2;
     final bingo = st.game == 'bingo';
     final ttt = st.game == 'tictactoe' ? st.ttt : null;
+    final tour = st.game == 'tournament' ? st.tour : null;
+    if (!_queueBusy) _queue = tour?.queue;
     return PageBody(
       bottom: Column(
         mainAxisSize: MainAxisSize.min,
@@ -197,8 +235,11 @@ class _RoomScreenState extends State<RoomScreen> {
         children: [
           if (isHost)
             BigButton(
-              'Start game',
-              onPressed: enough && st.game != null
+              tour != null ? 'Start tournament' : 'Start game',
+              onPressed:
+                  enough &&
+                      st.game != null &&
+                      (tour == null || tour.queue.isNotEmpty)
                   ? () => room.act('/api/start')
                   : null,
             ),
@@ -210,6 +251,10 @@ class _RoomScreenState extends State<RoomScreen> {
                         ? 'Choose a game first.'
                         : !enough
                         ? 'Need at least 2 players.'
+                        : tour != null && tour.queue.isEmpty
+                        ? 'Add a game first.'
+                        : tour != null
+                        ? 'The games are played in this order.'
                         : ttt != null
                         ? 'Who starts round 1 is random. Then you take turns.'
                         : 'Turn order is shuffled when you start.')
@@ -300,6 +345,7 @@ class _RoomScreenState extends State<RoomScreen> {
                     ],
                   ),
                 ),
+              if (tour != null) ...[const SizedBox(height: 12), _tourQueue(st)],
               if (isHost) ...[
                 if (bingo) ...[
                   const SizedBox(height: 12),
@@ -398,6 +444,10 @@ class _RoomScreenState extends State<RoomScreen> {
         ? 'Update Backbench to play this game'
         : g == null
         ? (isHost ? 'Tap to pick what to play' : 'The host is choosing…')
+        : g.id == 'tournament'
+        ? '${st.tour?.queue.length ?? 0} '
+              '${st.tour?.queue.length == 1 ? 'game' : 'games'}'
+              '${isHost ? ' · tap to change' : ''}'
         : (isHost ? 'Tap to change · ${g.players}' : g.blurb);
     final row = Row(
       children: [
@@ -444,6 +494,341 @@ class _RoomScreenState extends State<RoomScreen> {
                 child: Padding(padding: const EdgeInsets.all(10), child: row),
               ),
             ),
+    );
+  }
+
+  // ------------------------------------------------------------ tournament
+
+  Future<void> _setQueue(List<TourEntry> q) async {
+    setState(() {
+      _queue = q;
+      _queueBusy = true;
+    });
+    await room.act('/api/tour', {
+      'queue': [for (final e in q) e.toJson()],
+    });
+    if (mounted) setState(() => _queueBusy = false);
+  }
+
+  static final _ids = math.Random();
+
+  Future<void> _addTourGame(GameState st) async {
+    final id = await pickGame(
+      context,
+      null,
+      players: st.activePlayers.length,
+      withTournament: false,
+      title: 'Add a game',
+    );
+    if (id == null) return;
+    final e = TourEntry(
+      id: _ids.nextInt(1 << 24).toRadixString(16),
+      game: id,
+      turnTime: id == 'tictactoe' ? 20 : 10,
+    );
+    await _setQueue([...?_queue, e]);
+  }
+
+  /// The tournament's games, in order. The host can reorder them by
+  /// dragging, open each one's settings, and add more.
+  Widget _tourQueue(GameState st) {
+    final q = (st.isHost ? _queue : null) ?? st.tour?.queue ?? const [];
+    Widget row(int i, {required bool edit}) {
+      final e = q[i];
+      return Container(
+        key: ValueKey(e.id),
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(8, 8, 2, 8),
+        decoration: BoxDecoration(
+          color: C.panel2,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            GameIcon(e.game, size: 40),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    gameById(e.game)?.name ?? 'Unknown game',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    e.summary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: C.muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            if (edit) ...[
+              IconButton(
+                tooltip: 'Game settings',
+                onPressed: () => _editTourGame(st, i),
+                icon: const Icon(Icons.settings, size: 20),
+                color: C.muted,
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                tooltip: 'Remove game',
+                onPressed: () => _setQueue([
+                  for (final x in q)
+                    if (x.id != e.id) x,
+                ]),
+                icon: const Icon(Icons.close, size: 20),
+                color: C.muted,
+                visualDensity: VisualDensity.compact,
+              ),
+              ReorderableDragStartListener(
+                index: i,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.drag_handle, color: C.muted),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const FieldLabel('Games, in order'),
+        if (q.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              st.isHost
+                  ? 'No games yet. Add the games to play.'
+                  : 'The host is adding games…',
+              style: const TextStyle(color: C.muted, fontSize: 13),
+            ),
+          ),
+        if (st.isHost)
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            itemCount: q.length,
+            proxyDecorator: (child, _, _) =>
+                Material(color: Colors.transparent, child: child),
+            onReorderItem: (from, to) {
+              final list = [...q];
+              list.insert(to, list.removeAt(from));
+              _setQueue(list);
+            },
+            itemBuilder: (c, i) => row(i, edit: true),
+          )
+        else
+          for (var i = 0; i < q.length; i++) row(i, edit: false),
+        if (st.isHost)
+          OutlinedButton.icon(
+            onPressed: q.length >= 20 ? null : () => _addTourGame(st),
+            icon: const Icon(Icons.add),
+            label: const Text('Add game'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: C.accent,
+              side: const BorderSide(color: C.edge),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+          ),
+        const SizedBox(height: 10),
+        const Text(
+          'Points each game: 1st 10 · 2nd 7 · 3rd 5 · 4th 2 · after that 2, '
+          'but last place gets 0 (from 5 players).',
+          style: TextStyle(color: C.muted, fontSize: 12),
+        ),
+      ],
+    );
+  }
+
+  /// Settings sheet for one queued game, with "Remove".
+  Future<void> _editTourGame(GameState st, int i) async {
+    final q = _queue ?? st.tour?.queue ?? const [];
+    if (i >= q.length) return;
+    var e = q[i];
+    final word = TextEditingController(text: e.word);
+    final focus = FocusNode();
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      backgroundColor: C.panel,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) {
+          final len = word.text.replaceAll(RegExp(r'\s'), '').runes.length;
+          final wordOk = e.game != 'bingo' || len == e.n;
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(c).viewInsets.bottom,
+            ),
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        GameIcon(e.game, size: 40),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Game ${i + 1}: ${gameById(e.game)?.name ?? e.game}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (e.game == 'bingo') ...[
+                      GridWordFields(
+                        n: e.n,
+                        word: word,
+                        wordFocus: focus,
+                        onN: (v) => setSheet(() {
+                          e = e.copyWith(n: v);
+                          GridWordFields.applyN(v, word);
+                        }),
+                        onWordChanged: () => setSheet(() {}),
+                      ),
+                      if (!wordOk)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            'The word needs ${e.n} letters.',
+                            style: const TextStyle(fontSize: 12, color: C.hit),
+                          ),
+                        ),
+                    ],
+                    if (e.game == 'tictactoe')
+                      TttFields(
+                        size: e.size,
+                        win: e.win,
+                        rounds: e.rounds,
+                        onChanged: (size, win, rounds) => setSheet(
+                          () => e = e.copyWith(
+                            size: size,
+                            win: win,
+                            rounds: rounds,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    TurnTimeField(
+                      value: e.turnTime,
+                      hint: e.game == 'tictactoe'
+                          ? "If a player doesn't move in time, a random cell "
+                                'is played for them.'
+                          : "If a player doesn't pick in time, a random "
+                                'number is called for them.',
+                      onChanged: (v) =>
+                          setSheet(() => e = e.copyWith(turnTime: v)),
+                    ),
+                    const SizedBox(height: 18),
+                    BigButton(
+                      'Done',
+                      onPressed: wordOk
+                          ? () => Navigator.pop(
+                              c,
+                              e.copyWith(
+                                word: word.text
+                                    .replaceAll(RegExp(r'\s'), '')
+                                    .toUpperCase(),
+                              ),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(height: 4),
+                    TextButton.icon(
+                      onPressed: () => Navigator.pop(c, 'remove'),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Remove from tournament'),
+                      style: TextButton.styleFrom(foregroundColor: C.hit),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    word.dispose();
+    focus.dispose();
+    if (!mounted || result == null) return;
+    final now = _queue ?? q;
+    final at = now.indexWhere((x) => x.id == e.id);
+    if (at < 0) return;
+    await _setQueue([
+      for (final (j, x) in now.indexed)
+        if (j != at) x else if (result is TourEntry) result,
+    ]);
+  }
+
+  void _showLeaderboard() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: C.panel,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => ListenableBuilder(
+        listenable: room,
+        builder: (c, _) {
+          final st = room.state;
+          final t = st?.tour;
+          if (st == null || t == null || !t.running) {
+            return const SizedBox(height: 80);
+          }
+          final cur = t.current;
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SectionTitle('Leaderboard'),
+                  const SizedBox(height: 4),
+                  Text(
+                    t.done
+                        ? 'Tournament over'
+                        : 'Game ${t.index + 1} of ${t.queue.length}'
+                              '${cur == null ? '' : ' · ${gameById(cur.game)?.name ?? cur.game}'}',
+                    style: const TextStyle(color: C.muted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final (i, (place, x)) in t.ranked.indexed)
+                    _StandingRow(
+                      place: place,
+                      name: x.name,
+                      you: x.id == st.me,
+                      left: x.left,
+                      divider: i > 0,
+                      trailing: Text(
+                        '${x.total} pts',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -2111,6 +2496,486 @@ class _RequestsBell extends StatelessWidget {
             size: 22,
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ tournament
+
+class _StandingRow extends StatelessWidget {
+  final int? place;
+  final String name;
+  final bool you, left, divider;
+  final Widget trailing;
+  const _StandingRow({
+    required this.place,
+    required this.name,
+    required this.you,
+    required this.left,
+    required this.divider,
+    required this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: _TourResults.rowHeight,
+    decoration: BoxDecoration(
+      border: divider ? const Border(top: BorderSide(color: C.panel2)) : null,
+    ),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 36,
+          child: Text(
+            place == null ? '–' : medal(place),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: (place ?? 99) <= 3 ? 22 : 15),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: name),
+                if (you)
+                  const TextSpan(
+                    text: ' (you)',
+                    style: TextStyle(color: C.muted),
+                  ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17),
+          ),
+        ),
+        if (left) const Tag('left', bad: true),
+        const SizedBox(width: 8),
+        trailing,
+      ],
+    ),
+  );
+}
+
+/// After each tournament game: first that game's places and points, then
+/// the rows slide into the overall standings.
+class _TourResults extends StatefulWidget {
+  static const double rowHeight = 52;
+  final GameState state; // the finished game (frozen until I go back)
+  final GameState live; // the room right now
+  final RoomController room;
+  final VoidCallback onLeave;
+  final String? gameResult; // e.g. "Match drawn 1–1" for tic-tac-toe
+  const _TourResults({
+    super.key,
+    required this.state,
+    required this.live,
+    required this.room,
+    required this.onLeave,
+    this.gameResult,
+  });
+
+  @override
+  State<_TourResults> createState() => _TourResultsState();
+}
+
+class _TourResultsState extends State<_TourResults> {
+  bool overall = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted) setState(() => overall = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = widget.state;
+    final t = st.tour!;
+    final room = widget.room;
+    final cur = t.current;
+    final gameName = gameById(cur?.game)?.name ?? 'Game';
+    // This game's order: by place, players who left at the end.
+    final byGame = [...t.standings]
+      ..sort((a, b) => (a.place ?? 1 << 20).compareTo(b.place ?? 1 << 20));
+    final ranked = t.ranked;
+    final overallPos = {for (final (i, (_, x)) in ranked.indexed) x.id: i};
+    final overallPlace = {for (final (p, x) in ranked) x.id: p};
+    final gamePos = {for (final (i, x) in byGame.indexed) x.id: i};
+    final top = ranked.isEmpty ? 0 : ranked.first.$2.total;
+    final winners = [
+      for (final (p, x) in ranked)
+        if (p == 1) x.name,
+    ];
+    final next = t.index + 1 < t.queue.length ? t.queue[t.index + 1] : null;
+
+    final String title, sub;
+    if (!overall) {
+      title = '$gameName results';
+      sub = widget.gameResult ?? 'Game ${t.index + 1} of ${t.queue.length}';
+    } else if (t.done) {
+      title = winners.length == 1
+          ? '${winners.first} wins the tournament!'
+          : '${winners.join(' and ')} share the win!';
+      sub = 'Final standings · $top pts';
+    } else {
+      title = 'Standings';
+      sub = 'After game ${t.index + 1} of ${t.queue.length}';
+    }
+
+    return Positioned.fill(
+      child: Container(
+        color: const Color(0xCC0A0814),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Material(
+            color: C.panel,
+            borderRadius: BorderRadius.circular(18),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.emoji_events,
+                        color: overall && t.done ? C.accent : C.muted,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 6),
+                      SectionTitle(overall ? 'Tournament' : 'Game results'),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    child: Column(
+                      key: ValueKey(overall),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          sub,
+                          style: const TextStyle(color: C.muted, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: _TourResults.rowHeight * byGame.length,
+                    child: Stack(
+                      children: [
+                        for (final x in byGame)
+                          AnimatedPositioned(
+                            key: ValueKey(x.id),
+                            duration: const Duration(milliseconds: 700),
+                            curve: Curves.easeInOutCubic,
+                            left: 0,
+                            right: 0,
+                            top:
+                                _TourResults.rowHeight *
+                                (overall ? overallPos[x.id]! : gamePos[x.id]!),
+                            child: _StandingRow(
+                              place: overall ? overallPlace[x.id] : x.place,
+                              name: x.name,
+                              you: x.id == st.me,
+                              left: x.left,
+                              divider:
+                                  (overall
+                                      ? overallPos[x.id]!
+                                      : gamePos[x.id]!) >
+                                  0,
+                              trailing: _points(x),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (!t.done && widget.live.phase == 'lobby') ...[
+                    const Text(
+                      'The host ended the tournament.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: C.muted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    BigButton(
+                      'Back to room',
+                      onPressed: () => room.act('/api/restart'),
+                    ),
+                  ] else if (t.done)
+                    BigButton(
+                      st.isHost && st.waiting.isNotEmpty
+                          ? 'Back to room (${st.waiting.length} waiting to join)'
+                          : 'Back to room',
+                      onPressed: () => room.act('/api/restart'),
+                    )
+                  else if (st.isHost)
+                    BigButton(
+                      'Next game: ${gameById(next?.game)?.name ?? 'Game'}',
+                      onPressed: () => room.act('/api/next'),
+                    )
+                  else
+                    const Text(
+                      'Waiting for the host to start the next game…',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: C.muted, fontSize: 13),
+                    ),
+                  const SizedBox(height: 10),
+                  BigButton(
+                    st.game == 'tictactoe' ? 'See board' : 'See boards',
+                    ghost: true,
+                    onPressed: room.dismissResults,
+                  ),
+                  if (!t.done && st.isHost && widget.live.phase == 'over') ...[
+                    const SizedBox(height: 10),
+                    BigButton(
+                      'End tournament',
+                      ghost: true,
+                      onPressed: () async {
+                        if (await confirm(
+                          context,
+                          'End the tournament now?',
+                          ok: 'End',
+                        )) {
+                          await room.act('/api/restart');
+                        }
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  BigButton(
+                    'Leave room',
+                    ghost: true,
+                    onPressed: widget.onLeave,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// "+7" for this game. In the overall view the total counts up from
+  /// before this game, so the change is visible even if nobody moves.
+  Widget _points(TourStanding x) {
+    final gained = x.gained;
+    if (!overall) {
+      return Text(
+        gained == null ? '' : '+$gained',
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (gained != null && gained > 0)
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 1, end: 0.55),
+            duration: const Duration(milliseconds: 900),
+            builder: (c, v, _) => Opacity(
+              opacity: v,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: C.accent.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '+$gained',
+                  style: const TextStyle(
+                    color: C.accent,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(width: 8),
+        TweenAnimationBuilder<double>(
+          tween: Tween(
+            begin: (x.total - (gained ?? 0)).toDouble(),
+            end: x.total.toDouble(),
+          ),
+          duration: const Duration(milliseconds: 900),
+          curve: Curves.easeOutCubic,
+          builder: (c, v, _) => SizedBox(
+            width: 58,
+            child: Text(
+              '${v.round()} pts',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ------------------------------------------------------------ starting
+
+/// The host started a game while not everyone was back in the room: a short
+/// countdown. Players still on their results can jump in with "Go now".
+class _StartingPopup extends StatelessWidget {
+  final GameState state;
+  final RoomController room;
+  const _StartingPopup({required this.state, required this.room});
+
+  @override
+  Widget build(BuildContext context) {
+    final st = state;
+    final out = [
+      for (final p in st.players)
+        if (!p.back && !p.left) p.name,
+    ];
+    final ready = st.back;
+    return Positioned.fill(
+      child: Container(
+        color: const Color(0xCC0A0814),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: Material(
+            color: C.panel,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    ready
+                        ? 'Waiting for all players to join…'
+                        : 'The host has started the next game',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Center(child: _Countdown(seconds: st.startLeft ?? 0)),
+                  const SizedBox(height: 10),
+                  Text(
+                    ready
+                        ? (out.isEmpty
+                              ? 'Starting…'
+                              : 'Still on the results: ${out.join(', ')}')
+                        : "You'll be taken to it in a moment.",
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: C.muted, fontSize: 13),
+                  ),
+                  if (!ready) ...[
+                    const SizedBox(height: 16),
+                    BigButton(
+                      'Go now',
+                      onPressed: () => room.act('/api/ready'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Big ticking number, kept smooth between polls.
+class _Countdown extends StatefulWidget {
+  final double seconds;
+  const _Countdown({required this.seconds});
+  @override
+  State<_Countdown> createState() => _CountdownState();
+}
+
+class _CountdownState extends State<_Countdown> {
+  late DateTime _end;
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _end = _endFor(widget.seconds);
+    _tick = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => setState(() {}),
+    );
+  }
+
+  DateTime _endFor(double s) =>
+      DateTime.now().add(Duration(milliseconds: (s * 1000).round()));
+
+  @override
+  void didUpdateWidget(_Countdown old) {
+    super.didUpdateWidget(old);
+    final fresh = _endFor(widget.seconds);
+    if (fresh.difference(_end).inMilliseconds.abs() > 700) _end = fresh;
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = _end.difference(DateTime.now()).inMilliseconds;
+    final left = (ms / 1000).ceil().clamp(0, 99);
+    final frac = (ms / 3000).clamp(0.0, 1.0);
+    return SizedBox(
+      width: 72,
+      height: 72,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CircularProgressIndicator(
+            value: frac,
+            strokeWidth: 5,
+            color: C.accent,
+            backgroundColor: C.panel2,
+          ),
+          Center(
+            child: Text(
+              '$left',
+              style: const TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.w900,
+                color: C.accent,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

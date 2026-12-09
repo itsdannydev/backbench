@@ -97,6 +97,56 @@ Map<String, dynamic> tttJson({
   return j;
 }
 
+/// A 3-player tournament. I'm 'a' (the host).
+Map<String, dynamic> tourJson({
+  String phase = 'lobby',
+  int index = -1,
+  bool done = false,
+}) {
+  final j = stateJson(phase: phase);
+  j['game'] = phase == 'lobby' ? 'tournament' : 'bingo';
+  j['waiting'] = [];
+  j['tour'] = {
+    'queue': [
+      {'id': 'g1', 'game': 'bingo', 'n': 5, 'word': 'BINGO', 'turn_time': 10},
+      {'id': 'g2', 'game': 'bingo', 'n': 6, 'word': 'GAMING', 'turn_time': 15},
+    ],
+    'index': index,
+    'scored': index >= 0 && phase == 'over',
+    'done': done,
+    'standings': index < 0
+        ? []
+        : [
+            // a won this game but is behind overall
+            {
+              'id': 'a',
+              'name': 'Ann',
+              'left': false,
+              'total': 17,
+              'gained': 10,
+              'place': 1,
+            },
+            {
+              'id': 'b',
+              'name': 'Bob',
+              'left': false,
+              'total': 20,
+              'gained': 7,
+              'place': 2,
+            },
+            {
+              'id': 'c',
+              'name': 'Cy',
+              'left': true,
+              'total': 5,
+              'gained': null,
+              'place': null,
+            },
+          ],
+  };
+  return j;
+}
+
 void main() {
   late RoomController room;
   late HostController host;
@@ -236,7 +286,11 @@ void main() {
       scrollable: page,
     );
     expect(find.text('PLAYERS (3/10)'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Invite'), -300, scrollable: page);
+    await tester.scrollUntilVisible(
+      find.text('Invite'),
+      -300,
+      scrollable: page,
+    );
     await tester.ensureVisible(find.text('Invite'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Invite'));
@@ -377,5 +431,170 @@ void main() {
     show(tttJson(size: 7));
     await pump(tester, RoomScreen(room: room, host: host));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tournament lobby: queue with settings and drag handles', (
+    tester,
+  ) async {
+    show(tourJson());
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('Start tournament'), findsOneWidget);
+    final page = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Add game'),
+      300,
+      scrollable: page,
+    );
+    expect(find.text('6×6 · GAMING · 15s'), findsOneWidget);
+    expect(find.byTooltip('Game settings'), findsNWidgets(2));
+    expect(find.byIcon(Icons.drag_handle), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    // "Add game" leaves Tournament out of the list.
+    await tester.tap(find.text('Add game'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add a game'), findsOneWidget);
+    expect(find.text('Tournament'), findsNothing);
+    expect(find.text('Tic-tac-toe'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    // Per-game settings sheet.
+    await tester.tap(find.byTooltip('Game settings').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Game 2: Bingo'), findsOneWidget);
+    expect(find.text('Remove from tournament'), findsOneWidget);
+    await tester.tapAt(const Offset(180, 60)); // close the sheet
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remove game'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tournament picker puts Tournament first', (tester) async {
+    show(stateJson()..['game'] = null);
+    await pump(tester, RoomScreen(room: room, host: host));
+    final page = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Choose game'),
+      300,
+      scrollable: page,
+    );
+    await tester.tap(find.text('Choose game'));
+    await tester.pumpAndSettle();
+    final first = tester.getTopLeft(find.text('Tournament'));
+    final bingo = tester.getTopLeft(find.text('Bingo'));
+    expect(first.dx < bingo.dx || first.dy < bingo.dy, isTrue);
+  });
+
+  testWidgets('tournament results animate into the standings', (tester) async {
+    show(tourJson(phase: 'over', index: 0));
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('Bingo results'), findsOneWidget);
+    expect(find.text('+10'), findsOneWidget);
+    final annGame = tester
+        .getTopLeft(find.textContaining('Ann', findRichText: true).first)
+        .dy;
+    final bobGame = tester
+        .getTopLeft(find.textContaining('Bob', findRichText: true).first)
+        .dy;
+    expect(annGame < bobGame, isTrue); // Ann won this game
+    await tester.pump(const Duration(milliseconds: 2700));
+    await tester.pump(const Duration(milliseconds: 300)); // mid-animation
+    final annMid = tester
+        .getTopLeft(find.textContaining('Ann', findRichText: true).first)
+        .dy;
+    expect(annMid, greaterThan(annGame)); // sliding down…
+    await tester.pumpAndSettle();
+    expect(
+      annMid,
+      lessThan(
+        tester
+            .getTopLeft(find.textContaining('Ann', findRichText: true).first)
+            .dy,
+      ),
+    ); // …and still going after that
+    expect(find.text('Standings'), findsOneWidget);
+    expect(find.text('20 pts'), findsOneWidget);
+    expect(find.text('+7'), findsOneWidget);
+    final annAll = tester
+        .getTopLeft(find.textContaining('Ann', findRichText: true).first)
+        .dy;
+    final bobAll = tester
+        .getTopLeft(find.textContaining('Bob', findRichText: true).first)
+        .dy;
+    expect(bobAll < annAll, isTrue); // Bob leads overall
+    expect(find.text('Next game: Bingo'), findsOneWidget);
+    expect(find.text('End tournament'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tournament final and leaderboard', (tester) async {
+    show(tourJson(phase: 'over', index: 1, done: true)..['host'] = 'b');
+    await pump(tester, RoomScreen(room: room, host: host));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('Bob wins the tournament!'), findsOneWidget);
+    expect(find.text('Back to room'), findsOneWidget);
+    expect(find.text('End tournament'), findsNothing);
+    await tester.tap(find.text('See boards'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Leaderboard'));
+    await tester.pumpAndSettle();
+    expect(find.text('LEADERBOARD'), findsOneWidget);
+    expect(find.text('Tournament over'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('my results stay up after someone else goes back', (
+    tester,
+  ) async {
+    final over = stateJson(phase: 'over')..['game'] = 'bingo';
+    room.session = const Session('http://10.0.0.2:8000', '427', 't', false);
+    room.state = GameState.fromJson(over);
+    room.results = room.state;
+    // Bob went back: the room is in the lobby, but I haven't.
+    room.state = GameState.fromJson(
+      stateJson()
+        ..['game'] = 'bingo'
+        ..['back'] = false,
+    );
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.textContaining('Back to room'), findsOneWidget);
+    expect(find.text('Start game'), findsNothing);
+  });
+
+  testWidgets('host started while I was on the results: Go now', (
+    tester,
+  ) async {
+    room.session = const Session('http://10.0.0.2:8000', '427', 't', false);
+    room.state = GameState.fromJson(stateJson(phase: 'over'));
+    room.results = room.state;
+    room.state = GameState.fromJson(
+      stateJson()
+        ..['game'] = 'bingo'
+        ..['phase'] = 'starting'
+        ..['start_left'] = 2.4
+        ..['start_from'] = 'lobby'
+        ..['back'] = false,
+    );
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('The host has started the next game'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Go now'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox()); // stop the countdown timer
+  });
+
+  testWidgets('ready players wait for the others', (tester) async {
+    final j = stateJson()
+      ..['game'] = 'bingo'
+      ..['phase'] = 'starting'
+      ..['start_left'] = 3
+      ..['start_from'] = 'lobby';
+    (j['players'] as List)[2]['back'] = false;
+    show(j);
+    await pump(tester, RoomScreen(room: room, host: host));
+    expect(find.text('Waiting for all players to join…'), findsOneWidget);
+    expect(find.textContaining('Still on the results'), findsOneWidget);
+    expect(find.text('Go now'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 }

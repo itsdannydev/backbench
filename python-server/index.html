@@ -80,11 +80,15 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
 .gicon svg{width:100%;height:100%;display:block}
 .gtxt{flex:1;display:flex;flex-direction:column;gap:2px}.gtxt b{font-size:18px}
 .chev{color:var(--muted);font-size:28px;line-height:1}
-.games{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:16px 0 4px}
-.gtile{width:96px;padding:12px 6px;border-radius:14px;background:var(--panel2);border:2px solid transparent;
-  color:var(--ink);font:800 15px inherit;font-family:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px}
+.games{display:flex;flex-direction:column;gap:10px;margin:14px 0 4px;text-align:left}
+.gtile{width:100%;padding:10px;border-radius:14px;background:var(--panel2);border:2px solid transparent;
+  color:var(--ink);font-family:inherit;cursor:pointer;display:flex;align-items:center;gap:14px;text-align:left}
 .gtile.sel{border-color:var(--accent)}
-.gtile .gicon{flex:0 0 56px;width:56px;height:56px}
+.gtile .gicon{flex:0 0 52px;width:52px;height:52px}
+.gtile .gt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.gtile .gt b{font-size:17px}
+.gtile .gt span{font-size:12.5px;color:var(--muted);line-height:1.3}
+.gtile .gp{font-size:11.5px;color:var(--muted);white-space:nowrap}
 .sheet{background:var(--panel);border-radius:18px;padding:22px;width:100%;max-width:420px}
 .sheet ol{list-style:none;padding:0;margin:0 0 16px}
 .sheet li{display:flex;gap:12px;align-items:center;padding:10px 0;font-size:18px;border-top:1px solid var(--panel2)}
@@ -160,6 +164,34 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
   border-radius:14px;padding:12px;z-index:15;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .drop .req .sbtn.x{padding:8px 11px}
 .drop .req .sbtn:disabled{opacity:.4;cursor:default}
+.ring{position:relative;width:72px;height:72px;margin:0 auto}
+.ring svg{width:72px;height:72px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:3}
+.ring .bg{stroke:var(--panel2)}
+.ring .fg{stroke:var(--accent);stroke-dasharray:97.4;transition:stroke-dashoffset .1s linear}
+.ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30px;color:var(--accent)}
+.qrow{display:flex;align-items:center;gap:12px;background:var(--panel2);border-radius:12px;
+  padding:8px 4px 8px 8px;margin-bottom:8px;position:relative;touch-action:pan-y}
+.qrow.dragging{box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:5;opacity:.95}
+.qrow .gicon{width:40px;height:40px;flex:0 0 40px}
+.qrow .qt{flex:1;min-width:0}
+.qrow .qt b{display:block}
+.qrow .qt span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qbtn{border:0;background:none;color:var(--muted);padding:8px;cursor:pointer;display:flex}
+.qbtn svg{width:20px;height:20px}
+.qbtn.drag{cursor:grab;touch-action:none}
+.entryhead{display:flex;align-items:center;gap:12px;font-size:18px}
+.entryhead .gicon{width:40px;height:40px}
+.tolist{position:relative;margin-bottom:14px}
+.torow{position:absolute;left:0;right:0;height:52px;display:flex;align-items:center;gap:10px;
+  border-top:1px solid var(--panel2);transition:top .7s cubic-bezier(.65,0,.35,1)}
+.torow.first{border-top-color:transparent}
+.torow .pl{width:36px;text-align:center;font-size:20px}
+.torow .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:17px}
+.torow .gain{font-weight:800;color:var(--accent);font-size:13px;background:rgba(255,207,63,.16);border-radius:6px;padding:2px 6px}
+.torow .gain:empty{display:none}
+.torow .tot{font-weight:800;font-size:17px;min-width:56px;text-align:right}
+.tolist.static .torow{position:static}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;color:#111;
   padding:10px 16px;border-radius:10px;font-weight:600;z-index:20;max-width:90vw;text-align:center}
 </style>
@@ -170,6 +202,9 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     <div class="logo" id="logo">BACK<span>BENCH</span></div>
     <div class="topr">
       <div id="conn" class="conn" title="connection"></div>
+      <button id="trophyBtn" class="leavetop hidden" title="Leaderboard" aria-label="Leaderboard" style="color:var(--accent)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <button id="bellBtn" class="leavetop bell hidden" title="Join requests" aria-label="Join requests">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>
         <span id="bellCount" class="badge hidden"></span>
@@ -227,6 +262,13 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     <div class="card">
       <h2>Settings</h2>
       <div id="lSettingsView"></div>
+      <div id="lTour" class="hidden" style="margin-top:12px">
+        <label>Games, in order</label>
+        <p id="tEmpty" class="muted small" style="margin:0 0 8px"></p>
+        <div id="tQueue"></div>
+        <button class="btn ghost" id="tAdd" type="button" style="margin-top:0">+ Add game</button>
+        <p class="maxhint" style="margin-top:10px">Points each game: 1st 10 · 2nd 7 · 3rd 5 · 4th 2 · after that 2, but last place gets 0 (from 5 players).</p>
+      </div>
       <div id="lSettingsEdit" class="hidden" style="margin-top:12px">
         <div class="row" id="lBingoGrid" style="margin-bottom:12px">
           <div style="flex:0 0 90px">
@@ -316,6 +358,66 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
   </div>
 </div>
 
+<div id="tourOver" class="overlay hidden">
+  <div class="sheet">
+    <h2 id="toKicker">Game results</h2>
+    <p id="toTitle" style="font-size:20px;font-weight:800;margin:0"></p>
+    <p id="toSub" class="muted small" style="margin:0 0 10px"></p>
+    <div id="toList" class="tolist"></div>
+    <button class="btn" id="toMain">Next game</button>
+    <p id="toWait" class="muted small center hidden">Waiting for the host to start the next game…</p>
+    <button class="btn ghost" id="toBoards">See boards</button>
+    <button class="btn ghost" id="toEnd">End tournament</button>
+    <button class="btn ghost" id="toLeave">Leave room</button>
+  </div>
+</div>
+
+<div id="startDlg" class="overlay hidden" style="z-index:40">
+  <div class="sheet center">
+    <h2 id="sdTitle" style="color:var(--ink);text-transform:none;letter-spacing:0;font-size:18px;margin:0 0 14px"></h2>
+    <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg" id="sdArc"/></svg><b id="sdNum">3</b></div>
+    <p id="sdSub" class="muted small" style="margin:10px 0 0"></p>
+    <button class="btn" id="sdGo">Go now</button>
+  </div>
+</div>
+
+<div id="lbDlg" class="overlay hidden">
+  <div class="sheet">
+    <h2>Leaderboard</h2>
+    <p id="lbSub" class="muted small" style="margin:0 0 8px"></p>
+    <div id="lbList" class="tolist" style="height:auto"></div>
+    <button class="btn ghost" id="lbClose">Close</button>
+  </div>
+</div>
+
+<div id="entryDlg" class="overlay hidden">
+  <div class="sheet">
+    <div class="entryhead"><span class="gicon" id="eIcon"></span><b id="eTitle"></b></div>
+    <div class="row" id="eBingo" style="margin:14px 0 0">
+      <div style="flex:0 0 90px"><label for="eN">Grid N</label>
+        <input id="eN" type="number" min="5" max="10" inputmode="numeric"></div>
+      <div style="flex:1"><label for="eWord">Word <span id="eWordCount"></span></label>
+        <input id="eWord" maxlength="10" autocapitalize="characters" autocomplete="off"></div>
+    </div>
+    <div id="eTtt" style="margin-top:14px">
+      <div class="trow">
+        <div><label for="eSize">Grid</label><input id="eSize" type="number" min="3" max="7" inputmode="numeric"></div>
+        <div><label for="eWin">In a row</label><input id="eWin" type="number" min="3" max="7" inputmode="numeric"></div>
+        <div><label for="eRounds">Rounds</label><input id="eRounds" type="number" min="2" max="10" step="2" inputmode="numeric"></div>
+      </div>
+      <p id="eTttHint" class="maxhint" style="margin-top:8px"></p>
+    </div>
+    <div class="row" style="margin-top:12px;align-items:center">
+      <div style="flex:0 0 90px"><label for="eTurn">Secs per turn</label>
+        <input id="eTurn" type="number" min="5" max="60" step="5" inputmode="numeric"></div>
+      <p class="maxhint" id="eTurnHint"></p>
+    </div>
+    <button class="btn" id="eDone">Done</button>
+    <button class="btn ghost" id="eRemove" style="color:var(--hit)">Remove from tournament</button>
+    <button class="btn ghost" id="eCancel">Cancel</button>
+  </div>
+</div>
+
 <div id="wait" class="overlay hidden">
   <div class="sheet center">
     <div class="spin"></div>
@@ -345,7 +447,7 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
 
 <div id="gameDlg" class="overlay hidden">
   <div class="sheet center">
-    <h2 style="color:var(--ink);text-transform:none;letter-spacing:0;font-size:18px;margin:0">Choose a game</h2>
+    <h2 id="gameDlgTitle" style="color:var(--ink);text-transform:none;letter-spacing:0;font-size:20px;margin:0;text-align:left">Choose a game</h2>
     <div class="games" id="gameList"></div>
     <button class="btn ghost" id="gameCancel">Cancel</button>
   </div>
@@ -611,15 +713,51 @@ function render(st){
     if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
   }
   renderRequests(st);
-  if (st.phase === 'lobby'){
-    show('lobby'); $('#over').classList.add('hidden');
-    boardKey = ''; selected = null; tKey = ''; tSel = null; overDismissed = false;
-    renderLobby(st);
+  renderTrophy(st);
+  if (st.phase === 'over') lastOver = st;
+  if (st.phase === 'playing'){
+    if (prev && prev.phase !== 'playing') overDismissed = false;
+    lastOver = null;
+  }
+  // My own results stay up until I tap "Back to room", even if others went back.
+  if (st.phase === 'lobby' && !st.back && !lastOver) act('/api/restart');
+  const frozen = !!lastOver && ((st.phase === 'lobby' && !st.back)
+    || (st.phase === 'starting' && (!st.back || st.start_from === 'over')));
+  const v = frozen ? lastOver : st;
+  if (v.phase === 'lobby' || v.phase === 'starting'){
+    show('lobby'); $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden');
+    if (st.back){ boardKey = ''; selected = null; tKey = ''; tSel = null; overDismissed = false; lastOver = null; }
+    renderLobby(v);
   } else {
     show('game');
-    renderGame(st, prev);
+    renderGame(v, prev && prev.phase === v.phase ? prev : null);
   }
+  renderStarting(st);
 }
+
+// The host started while not everyone was back: a short countdown.
+let lastOver = null, startEnd = 0, startRaf = 0;
+function renderStarting(st){
+  const on = !!st && st.phase === 'starting';
+  $('#startDlg').classList.toggle('hidden', !on);
+  if (!on){ cancelAnimationFrame(startRaf); return; }
+  const out = st.players.filter(p => !p.back && !p.left).map(p => p.name);
+  $('#sdTitle').textContent = st.back ? 'Waiting for all players to join…' : 'The host has started the next game';
+  $('#sdSub').textContent = st.back ? (out.length ? 'Still on the results: ' + out.join(', ') : 'Starting…')
+    : "You'll be taken to it in a moment.";
+  $('#sdGo').classList.toggle('hidden', st.back);
+  const end = performance.now() + (st.start_left || 0) * 1000;
+  if (Math.abs(end - startEnd) > 700) startEnd = end;
+  cancelAnimationFrame(startRaf);
+  const draw = () => {
+    const ms = Math.max(0, startEnd - performance.now());
+    $('#sdNum').textContent = Math.ceil(ms / 1000);
+    $('#sdArc').style.strokeDashoffset = 97.4 * (1 - Math.min(1, ms / 3000));
+    if (ms > 0) startRaf = requestAnimationFrame(draw);
+  };
+  draw();
+}
+$('#sdGo').onclick = () => act('/api/ready');
 
 // Join requests: a bell in the header (host only) with a dropdown list.
 function renderRequests(st){
@@ -649,7 +787,7 @@ document.addEventListener('click', e => {
 function renderWaiting(st){
   const host = st.players.find(p => p.id === st.host);
   $('#wTitle').textContent = `Waiting for ${host ? host.name : 'the host'} to let you in…`;
-  const g = GAMES.find(x => x.id === st.game), t = st.game === 'tictactoe' ? st.ttt : null;
+  const g = gameInfo(st.game), t = st.game === 'tictactoe' ? st.ttt : null;
   $('#wSub').textContent = st.phase === 'lobby' ? `Room ${st.code} · in the lobby${g ? ' · game: ' + g.name : ''}`
     : st.phase === 'playing' && t ? `Room ${st.code} · ${g.name} in progress (round ${t.round} of ${t.rounds})`
     : st.phase === 'playing' ? `Room ${st.code} · game in progress (${st.called.length}/${st.n*st.n} called). You can join next round.`
@@ -668,7 +806,10 @@ const GAMES = [
   {id: 'bingo', name: 'Bingo', max: 30, blurb: 'Take turns calling numbers. First to fill the word wins.'},
   {id: 'tictactoe', name: 'Tic-tac-toe', max: 2, blurb: 'Get marks in a row. Most rounds won takes the match.'},
 ];
-const gamePlayers = g => g.max === 2 ? '2 players' : `2–${g.max} players`;
+// Not a game itself: a queue of games played one after another.
+const TOURNAMENT = {id: 'tournament', name: 'Tournament', max: 30, blurb: 'Queue up several games. Points for every place add up.'};
+const gameInfo = id => id === TOURNAMENT.id ? TOURNAMENT : GAMES.find(x => x.id === id);
+const gamePlayers = g => g.id === 'tournament' ? 'Several games' : g.max === 2 ? '2 players' : `2–${g.max} players`;
 const MARK = {
   X: '<svg viewBox="0 0 100 100" aria-label="X"><path d="M18 18L82 82M82 18L18 82" stroke="var(--accent)" stroke-width="13" stroke-linecap="round" fill="none"/></svg>',
   O: '<svg viewBox="0 0 100 100" aria-label="O"><circle cx="50" cy="50" r="34" stroke="var(--hit)" stroke-width="12" fill="none"/></svg>',
@@ -697,7 +838,8 @@ const BINGO_ICON = (() => {
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><rect x="18" y="18" width="64" height="64" rx="8" fill="var(--panel2)"/>${cells}`
        + `<line x1="22" y1="22" x2="78" y2="78" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg>`;
 })();
-const gameIcon = id => id === 'bingo' ? BINGO_ICON : id === 'tictactoe' ? TTT_ICON : '?';
+const TROPHY_ICON = '<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M34 22h32v22a16 16 0 0 1-32 0zM34 28H22a12 12 0 0 0 14 16M66 28h12a12 12 0 0 1-14 16M50 60v12M38 80h24M42 72h16" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const gameIcon = id => id === 'bingo' ? BINGO_ICON : id === 'tictactoe' ? TTT_ICON : id === 'tournament' ? TROPHY_ICON : '?';
 const tttDefaultWin = size => size === 3 ? 3 : 4;
 const cellName = (i, n) => String.fromCharCode(65 + i % n) + (Math.floor(i / n) + 1);
 let curGame = null;
@@ -715,13 +857,15 @@ function renderLobby(st){
     const url = `${location.protocol}//${location.host}/?room=${st.code}`;
     if (qrUrl !== url){ qrUrl = url; $('#lQr').innerHTML = qrSvg(url); }
   }
-  const g = GAMES.find(x => x.id === st.game), bingo = st.game === 'bingo';
+  const g = gameInfo(st.game), bingo = st.game === 'bingo';
   const ttt = st.game === 'tictactoe' ? st.ttt : null, unknown = !g && st.game != null;
+  const tour = st.game === 'tournament' ? st.tour : null;
   const limit = st.max_limit || 30;
   curGame = st.game;
   $('#gIcon').innerHTML = gameIcon(st.game);
   $('#gName').textContent = unknown ? 'Unknown game' : g ? g.name : (isHost ? 'Choose game' : 'No game yet');
   $('#gSub').textContent = unknown ? 'Reload the page to play this game'
+    : tour ? `${tour.queue.length} ${tour.queue.length === 1 ? 'game' : 'games'}${isHost ? ' · tap to change' : ''}`
     : g ? (isHost ? `Tap to change · ${gamePlayers(g)}` : g.blurb) : (isHost ? 'Tap to pick what to play' : 'The host is choosing…');
   $('#gamePick').disabled = !isHost;
   $('#gChev').classList.toggle('hidden', !isHost);
@@ -739,6 +883,8 @@ function renderLobby(st){
     : ttt ? `<b>${ttt.size}×${ttt.size}</b> grid · <b>${ttt.win} in a row</b> · <b>${ttt.rounds} rounds</b> · <b>${st.turn_time}s</b> per turn`
     : `Up to <b>${st.max}</b> players`;
   $('#lSettingsEdit').classList.toggle('hidden', !isHost);
+  $('#lTour').classList.toggle('hidden', !tour);
+  if (tour) renderQueue(st);
   const editing = ['#lN', '#lWord', '#lMax', '#lTurn', '#lSize', '#lWin', '#lRounds'].map(s => $(s)).includes(document.activeElement);
   if (isHost && !editing && !settingsDirty){
     $('#lN').value = st.n; $('#lWord').value = st.word; $('#lMax').value = st.max; $('#lTurn').value = st.turn_time;
@@ -758,9 +904,11 @@ function renderLobby(st){
 
   const enough = st.players.length >= 2;
   $('#startBtn').classList.toggle('hidden', !isHost);
-  $('#startBtn').disabled = !enough || !st.game;
+  $('#startBtn').disabled = !enough || !st.game || (tour && !tour.queue.length) || st.phase === 'starting';
+  $('#startBtn').textContent = tour ? 'Start tournament' : 'Start game';
   $('#startHint').textContent = isHost
     ? (!st.game ? 'Choose a game first.' : !enough ? 'Need at least 2 players.'
+       : tour && !tour.queue.length ? 'Add a game first.' : tour ? 'The games are played in this order.'
        : ttt ? 'Who starts round 1 is random. Then you take turns.' : 'Turn order is shuffled when you start.')
     : (!st.game ? 'Waiting for the host to choose a game…' : 'Waiting for the host to start…');
 }
@@ -892,7 +1040,8 @@ function renderGame(st, prev){
 
   // results overlay
   if (st.phase === 'over' && !overDismissed) showResults(st);
-  else if (st.phase !== 'over') $('#over').classList.add('hidden');
+  else if (st.phase === 'over') { $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
+  else if (st.phase !== 'over'){ $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
 }
 
 let tSel = null, tKey = '';
@@ -980,10 +1129,12 @@ function renderTtt(st, prev){
   $('#gLog').innerHTML = st.log.slice().reverse().map(l => `<li>${esc(l)}</li>`).join('');
 
   if (st.phase === 'over' && !overDismissed) showResults(st);
-  else if (st.phase !== 'over') $('#over').classList.add('hidden');
+  else if (st.phase === 'over') { $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
+  else if (st.phase !== 'over'){ $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
 }
 
 function showResults(st){
+  if (st.tour && st.tour.index >= 0) return showTourResults(st);
   const ranked = st.players.slice().sort((a, b) => (a.rank || 99) - (b.rank || 99));
   const ttt = st.game === 'tictactoe';
   $('#oTtt').classList.toggle('hidden', !ttt);
@@ -1001,7 +1152,8 @@ function showResults(st){
 
 function leaveLocal(){
   stopPolling(); session = null; store.set('bingo-session', null); cancelAnimationFrame(timer.raf);
-  renderRequests(null);
+  renderRequests(null); renderTrophy(null); renderStarting(null); lastOver = null;
+  $('#tourOver').classList.add('hidden'); $('#entryDlg').classList.add('hidden');
   S = null; boardKey = ''; selected = null; tKey = ''; tSel = null; setConn(''); setLogo(null);
   $('#over').classList.add('hidden'); $('#wait').classList.add('hidden'); show('home');
 }
@@ -1092,7 +1244,7 @@ function scheduleApply(){
 async function applySettings(){
   if (!S || S.host !== S.me || S.phase !== 'lobby') return;
   const wordOk = [...$('#lWord').value.replace(/\s/g, '')].length === +$('#lN').value;
-  const body = {turn_time:+$('#lTurn').value};
+  const body = curGame === 'tournament' ? {} : {turn_time:+$('#lTurn').value};
   if (curGame === 'bingo' && wordOk){ body.n = +$('#lN').value; body.word = $('#lWord').value; }
   if (curGame === 'tictactoe'){ body.size = +$('#lSize').value; body.win = +$('#lWin').value; body.rounds = +$('#lRounds').value; }
   if ((S.max_limit || 30) > 2) body.max = +$('#lMax').value;
@@ -1101,27 +1253,264 @@ async function applySettings(){
   if (curGame !== 'bingo' || wordOk) settingsDirty = false;
 }
 $('#startBtn').onclick = () => act('/api/start');
-$('#gamePick').onclick = () => {
+let pickMode = 'game';   // 'game': the room's game | 'add': add to the tournament
+function openPicker(mode){
+  pickMode = mode;
+  $('#gameDlgTitle').textContent = mode === 'add' ? 'Add a game' : 'Choose a game';
   const k = S ? S.players.filter(p => !p.left).length : 0;
-  $('#gameList').innerHTML = GAMES.map(g => {
+  const list = mode === 'add' ? GAMES : [TOURNAMENT, ...GAMES];
+  $('#gameList').innerHTML = list.map(g => {
     const tooMany = k > g.max;
     return `<button class="gtile${g.id === curGame ? ' sel' : ''}" data-game="${g.id}" ${tooMany ? 'disabled style="opacity:.4;cursor:default"' : ''}
       title="${esc(tooMany ? 'Too many players in the room for ' + g.name : g.blurb)}">
-      <span class="gicon">${gameIcon(g.id)}</span>${esc(g.name)}
-      <span class="small" style="font-weight:400;color:${tooMany ? 'var(--hit)' : 'var(--muted)'}">${gamePlayers(g)}</span></button>`;
+      <span class="gicon">${gameIcon(g.id)}</span>
+      <span class="gt"><b>${esc(g.name)}</b><span${tooMany ? ' style="color:var(--hit)"' : ''}>${esc(tooMany ? 'Too many players for this game' : g.blurb)}</span></span>
+      <span class="gp">${gamePlayers(g)}</span></button>`;
   }).join('');
+  if (mode === 'add') $('#gameList').querySelectorAll('.gtile.sel').forEach(b => b.classList.remove('sel'));
   $('#gameDlg').classList.remove('hidden');
-};
+}
+$('#gamePick').onclick = () => openPicker('game');
 $('#gameList').onclick = async e => {
   const b = e.target.closest('[data-game]');
   if (!b || b.disabled) return;
   $('#gameDlg').classList.add('hidden');
-  if (b.dataset.game !== curGame) await act('/api/game', {game: b.dataset.game});
+  if (pickMode === 'add'){
+    const game = b.dataset.game;
+    const entry = {id: Math.random().toString(16).slice(2, 8), game, turn_time: game === 'tictactoe' ? 20 : 10};
+    if (game === 'bingo') Object.assign(entry, {n: 5, word: 'BINGO'});
+    if (game === 'tictactoe') Object.assign(entry, {size: 3, win: 3, rounds: 2});
+    await setQueue([...tq, entry]);
+  } else if (b.dataset.game !== curGame) await act('/api/game', {game: b.dataset.game});
 };
+
+// ---------- tournament: queue editor
+let tq = [], tqBusy = false, dragging = null;
+const entrySummary = e => e.game === 'bingo' ? `${e.n}×${e.n} · ${e.word} · ${e.turn_time}s`
+  : e.game === 'tictactoe' ? `${e.size}×${e.size} · ${e.win} in a row · ${e.rounds} rounds · ${e.turn_time}s` : `${e.turn_time}s`;
+const GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 12h16M4 16h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+function renderQueue(st){
+  if (dragging) return;
+  if (!tqBusy) tq = st.tour.queue.map(e => ({...e}));
+  const isHost = st.host === st.me;
+  $('#tEmpty').textContent = tq.length ? '' : isHost ? 'No games yet. Add the games to play.' : 'The host is adding games…';
+  $('#tEmpty').classList.toggle('hidden', !!tq.length);
+  $('#tAdd').classList.toggle('hidden', !isHost);
+  $('#tAdd').disabled = tq.length >= 20;
+  const html = tq.map((e, i) => `
+    <div class="qrow" data-id="${esc(e.id)}">
+      <span class="gicon">${gameIcon(e.game)}</span>
+      <span class="qt"><b>${esc((gameInfo(e.game) || {name: 'Unknown game'}).name)}</b><span class="muted small">${esc(entrySummary(e))}</span></span>
+      ${isHost ? `<button class="qbtn" data-edit="${i}" title="Game settings" aria-label="Game settings">${GEAR}</button>
+      <button class="qbtn" data-remove="${esc(e.id)}" title="Remove game" aria-label="Remove game">${CROSS}</button>
+      <button class="qbtn drag" data-drag title="Drag to reorder" aria-label="Drag to reorder">${GRIP}</button>` : ''}
+    </div>`).join('');
+  if ($('#tQueue').dataset.html !== html){ $('#tQueue').dataset.html = html; $('#tQueue').innerHTML = html; }
+}
+async function setQueue(q){
+  tq = q; tqBusy = true;
+  if (S) renderQueue(S);
+  await act('/api/tour', {queue: q});
+  tqBusy = false;
+}
+$('#tAdd').onclick = () => openPicker('add');
+
+// Drag to reorder: move the row with the pointer, swap with neighbours as
+// it passes their middle, send the new order on release.
+$('#tQueue').addEventListener('pointerdown', e => {
+  const h = e.target.closest('[data-drag]');
+  if (!h) return;
+  e.preventDefault();
+  const row = h.closest('.qrow');
+  h.setPointerCapture(e.pointerId);
+  dragging = {row, h, y: e.clientY, off: 0};
+  row.classList.add('dragging');
+});
+$('#tQueue').addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const d = dragging, row = d.row;
+  let dy = e.clientY - d.y;
+  const prev = row.previousElementSibling, next = row.nextElementSibling;
+  if (next && dy > next.offsetHeight / 2 + 4){
+    next.after(row); d.y += next.offsetHeight + 8; dy = e.clientY - d.y;
+  } else if (prev && dy < -prev.offsetHeight / 2 - 4){
+    prev.before(row); d.y -= prev.offsetHeight + 8; dy = e.clientY - d.y;
+  }
+  row.style.transform = `translateY(${dy}px)`;
+});
+function endDrag(){
+  if (!dragging) return;
+  const row = dragging.row;
+  row.classList.remove('dragging'); row.style.transform = '';
+  dragging = null;
+  const ids = [...$('#tQueue').children].map(r => r.dataset.id);
+  const q = ids.map(id => tq.find(e => e.id === id)).filter(Boolean);
+  $('#tQueue').dataset.html = '';
+  if (q.some((e, i) => e !== tq[i])) setQueue(q); else if (S) renderQueue(S);
+}
+$('#tQueue').addEventListener('pointerup', endDrag);
+$('#tQueue').addEventListener('pointercancel', endDrag);
+
+// Per-game settings dialog.
+let editId = null;
+$('#tQueue').addEventListener('click', e => {
+  const r = e.target.closest('[data-remove]');
+  if (r){ setQueue(tq.filter(x => x.id !== r.dataset.remove)); return; }
+  const b = e.target.closest('[data-edit]');
+  if (!b) return;
+  const entry = tq[+b.dataset.edit];
+  if (!entry) return;
+  editId = entry.id;
+  const i = +b.dataset.edit;
+  $('#eIcon').innerHTML = gameIcon(entry.game);
+  $('#eTitle').textContent = `Game ${i + 1}: ${(gameInfo(entry.game) || {name: entry.game}).name}`;
+  $('#eBingo').classList.toggle('hidden', entry.game !== 'bingo');
+  $('#eTtt').classList.toggle('hidden', entry.game !== 'tictactoe');
+  $('#eN').value = entry.n || 5; $('#eWord').value = entry.word || 'BINGO';
+  $('#eSize').value = entry.size || 3; $('#eWin').value = entry.win || 3; $('#eRounds').value = entry.rounds || 2;
+  $('#eTurn').value = entry.turn_time;
+  $('#eTurnHint').textContent = entry.game === 'tictactoe' ? "If a player doesn't move in time, a random cell is played for them."
+    : "If a player doesn't pick in time, a random number is called for them.";
+  entryCheck();
+  $('#entryDlg').classList.remove('hidden');
+});
+function entryCheck(){
+  const e = tq.find(x => x.id === editId);
+  if (!e) return;
+  wordCount('eN', 'eWord', 'eWordCount');
+  const size = +$('#eSize').value, win = +$('#eWin').value;
+  $('#eTttHint').textContent = size > 3 ? 'On bigger grids keep "in a row" low (3 or 4). Otherwise almost every round ends in a draw.' : '';
+  $('#eTttHint').style.color = win > 4 || (size > 3 && win === size) ? 'var(--accent)' : '';
+  const wordOk = e.game !== 'bingo' || [...$('#eWord').value.replace(/\s/g, '')].length === +$('#eN').value;
+  $('#eDone').disabled = !wordOk;
+}
+['eN', 'eWord', 'eSize', 'eWin', 'eRounds', 'eTurn'].forEach(id => $('#' + id).addEventListener('input', entryCheck));
+$('#eSize').addEventListener('change', () => { $('#eWin').value = tttDefaultWin(+$('#eSize').value); entryCheck(); });
+$('#eCancel').onclick = () => $('#entryDlg').classList.add('hidden');
+$('#eDone').onclick = () => {
+  const q = tq.map(e => e.id !== editId ? e : {...e,
+    ...(e.game === 'bingo' ? {n: +$('#eN').value, word: $('#eWord').value.replace(/\s/g, '').toUpperCase()} : {}),
+    ...(e.game === 'tictactoe' ? {size: +$('#eSize').value, win: +$('#eWin').value, rounds: +$('#eRounds').value} : {}),
+    turn_time: +$('#eTurn').value});
+  $('#entryDlg').classList.add('hidden');
+  setQueue(q);
+};
+$('#eRemove').onclick = () => {
+  $('#entryDlg').classList.add('hidden');
+  setQueue(tq.filter(e => e.id !== editId));
+};
+
+// ---------- tournament: leaderboard + results
+function rankedStandings(t){
+  const s = t.standings.slice().sort((a, b) => b.total - a.total);
+  return s.map(x => [1 + s.filter(o => o.total > x.total).length, x]);
+}
+const placeText = p => p == null ? '–' : medal(p);
+function standingRow(x, place, me, right, top){
+  return `<div class="torow${top === 0 ? ' first' : ''}" data-id="${esc(x.id)}" style="top:${top * 52}px">
+    <span class="pl">${placeText(place)}</span>
+    <span class="nm">${esc(x.name)}${x.id === me ? ' <span class="muted">(you)</span>' : ''}</span>
+    ${x.left ? '<span class="tag off">left</span>' : ''}${right}</div>`;
+}
+function renderTrophy(st){
+  const on = !!(st && st.status !== 'waiting' && st.tour && st.tour.index >= 0);
+  $('#trophyBtn').classList.toggle('hidden', !on);
+  if (!on){ $('#lbDlg').classList.add('hidden'); return; }
+  const t = st.tour, cur = t.queue[t.index];
+  $('#lbSub').textContent = t.done ? 'Tournament over'
+    : `Game ${t.index + 1} of ${t.queue.length}${cur ? ' · ' + (gameInfo(cur.game) || {name: cur.game}).name : ''}`;
+  $('#lbList').innerHTML = rankedStandings(t).map(([p, x], i) =>
+    standingRow(x, p, st.me, `<span class="tot">${x.total} pts</span>`, i)).join('');
+  $('#lbList').classList.add('static');
+}
+$('#trophyBtn').onclick = () => { renderTrophy(S); $('#lbDlg').classList.remove('hidden'); };
+$('#lbClose').onclick = () => $('#lbDlg').classList.add('hidden');
+
+let tourShown = {key: '', overall: false, timer: 0};
+function showTourResults(st){
+  const t = st.tour, key = st.code + ':' + t.index;
+  if (tourShown.key !== key){
+    clearTimeout(tourShown.timer);
+    tourShown = {key, overall: false, timer: setTimeout(() => { tourShown.overall = true; if (S) showTourResults(S); }, 2600)};
+  }
+  const overall = tourShown.overall;
+  const cur = t.queue[t.index], name = cur ? (gameInfo(cur.game) || {name: 'Game'}).name : 'Game';
+  const byGame = t.standings.slice().sort((a, b) => (a.place ?? 1e9) - (b.place ?? 1e9));
+  const ranked = rankedStandings(t);
+  const pos = overall ? new Map(ranked.map(([, x], i) => [x.id, i])) : new Map(byGame.map((x, i) => [x.id, i]));
+  const placeOf = new Map(ranked.map(([p, x]) => [x.id, p]));
+  const winners = ranked.filter(([p]) => p === 1).map(([, x]) => x.name);
+  $('#toKicker').textContent = overall ? 'Tournament' : 'Game results';
+  $('#toTitle').textContent = !overall ? `${name} results`
+    : t.done ? (winners.length === 1 ? `${winners[0]} wins the tournament!` : `${winners.join(' and ')} share the win!`)
+    : 'Standings';
+  $('#toSub').textContent = !overall ? (st.game === 'tictactoe' ? tttResult(st) : `Game ${t.index + 1} of ${t.queue.length}`)
+    : t.done ? `Final standings · ${ranked.length ? ranked[0][1].total : 0} pts`
+    : `After game ${t.index + 1} of ${t.queue.length}`;
+  const list = $('#toList');
+  list.style.height = (byGame.length * 52) + 'px';
+  if (list.dataset.key !== key){ list.dataset.key = key; list.innerHTML = ''; }
+  for (const x of byGame){
+    let row = list.querySelector(`[data-id="${CSS.escape(x.id)}"]`);
+    const gain = x.gained == null ? '' : '+' + x.gained;
+    const before = x.total - (x.gained || 0);
+    const right = overall ? `<span class="gain">${gain}</span><span class="tot" data-from="${before}" data-to="${x.total}">${before} pts</span>`
+                          : `<span class="tot">${gain}</span>`;
+    const html = standingRow(x, overall ? placeOf.get(x.id) : x.place, st.me, right, pos.get(x.id));
+    if (!row){ list.insertAdjacentHTML('beforeend', html); continue; }
+    const tmp = document.createElement('div'); tmp.innerHTML = html;
+    row.innerHTML = tmp.firstElementChild.innerHTML;
+    row.classList.toggle('first', pos.get(x.id) === 0);
+    row.style.top = (pos.get(x.id) * 52) + 'px';
+  }
+  // Totals count up from before this game (visible even if nobody moves).
+  if (overall && !tourShown.counted){
+    tourShown.counted = true;
+    const t0 = performance.now();
+    const tick = () => {
+      const k = Math.min(1, (performance.now() - t0) / 900), e = 1 - Math.pow(1 - k, 3);
+      list.querySelectorAll('.tot[data-to]').forEach(el => {
+        const a = +el.dataset.from, b = +el.dataset.to;
+        el.textContent = Math.round(a + (b - a) * e) + ' pts';
+      });
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  } else if (overall){
+    list.querySelectorAll('.tot[data-to]').forEach(el => { el.textContent = el.dataset.to + ' pts'; });
+  }
+  const isHost = st.host === st.me, next = t.queue[t.index + 1];
+  const ended = !t.done && S && S.phase === 'lobby';   // host ended it early
+  toAction = t.done || ended ? '/api/restart' : '/api/next';
+  if (ended){
+    $('#toMain').classList.remove('hidden'); $('#toMain').textContent = 'Back to room';
+    $('#toWait').textContent = 'The host ended the tournament.';
+    $('#toWait').classList.remove('hidden'); $('#toEnd').classList.add('hidden');
+    $('#toBoards').textContent = st.game === 'tictactoe' ? 'See board' : 'See boards';
+    $('#tourOver').classList.remove('hidden');
+    return;
+  }
+  $('#toWait').textContent = 'Waiting for the host to start the next game…';
+  $('#toMain').classList.toggle('hidden', !t.done && !isHost);
+  $('#toMain').textContent = t.done
+    ? (isHost && st.waiting.length ? `Back to room (${st.waiting.length} waiting to join)` : 'Back to room')
+    : `Next game: ${next ? (gameInfo(next.game) || {name: 'Game'}).name : 'Game'}`;
+  $('#toWait').classList.toggle('hidden', t.done || isHost);
+  $('#toEnd').classList.toggle('hidden', t.done || !isHost);
+  $('#toBoards').textContent = st.game === 'tictactoe' ? 'See board' : 'See boards';
+  $('#tourOver').classList.remove('hidden');
+}
+let toAction = '/api/next';
+$('#toMain').onclick = () => act(toAction);
+$('#toEnd').onclick = () => { if (confirm('End the tournament now?')) act('/api/restart'); };
+$('#toBoards').onclick = () => { overDismissed = true; $('#tourOver').classList.add('hidden'); };
+$('#toLeave').onclick = () => $('#leaveTop').click();
 $('#gameCancel').onclick = () => $('#gameDlg').classList.add('hidden');
 
 function inviteText(url, code){
-  const g = S && GAMES.find(x => x.id === S.game);
+  const g = S && gameInfo(S.game);
   return `🎉 Join my ${g ? g.name + ' ' : ''}game on Backbench!\n\n1. Connect to the same Wi-Fi or hotspot as me\n2. Open this link: ${url}\n   (or scan the QR code with the Backbench app)\n\nRoom code: ${code}`;
 }
 async function copyText(text){

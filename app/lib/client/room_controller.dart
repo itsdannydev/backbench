@@ -44,6 +44,24 @@ class RoomController extends ChangeNotifier {
   int? selected;
   int? selectedCell; // tic-tac-toe cell picked but not placed yet
   bool overDismissed = false;
+
+  /// The last finished game, as I saw it. Kept on screen until I tap "Back
+  /// to room", even if others already went back (the server is in the lobby).
+  GameState? results;
+
+  /// What the room screen shows: my frozen results while I haven't gone back,
+  /// otherwise the live state.
+  GameState? get shown {
+    final st = state, r = results;
+    if (st == null || r == null || st.isWaiting) return st;
+    final frozen = switch (st.phase) {
+      'lobby' => !st.back,
+      'starting' => !st.back || st.startFrom == 'over',
+      _ => false,
+    };
+    return frozen ? r : st;
+  }
+
   int buzzed = 0; // incremented each time someone buzzes me
   DateTime _lastBuzzSent = DateTime(0);
   bool busy = false;
@@ -149,13 +167,27 @@ class RoomController extends ChangeNotifier {
     }
   }
 
+  /// Feed a state as if it came from the server (tests only).
+  @visibleForTesting
+  void debugApply(GameState st) => _render(st);
+
   void _render(GameState st) {
     final prev = state;
     state = st;
-    if (st.phase == 'lobby') {
+    if (st.phase == 'over') results = st;
+    if (st.phase == 'playing') results = null;
+    if (st.phase == 'playing' && prev != null && prev.phase != 'playing') {
+      overDismissed = false;
+    }
+    // Lost my saved results (e.g. reopened the app): just go back.
+    if (st.phase == 'lobby' && !st.back && results == null) {
+      Future.microtask(() => act('/api/restart'));
+    }
+    if (st.phase == 'lobby' && st.back) {
       selected = null;
       selectedCell = null;
       overDismissed = false;
+      results = null;
     }
     if (selected != null && (st.called.contains(selected) || !st.myTurn)) {
       selected = null;
@@ -299,6 +331,7 @@ class RoomController extends ChangeNotifier {
     _api = null;
     session = null;
     state = null;
+    results = null;
     selected = null;
     selectedCell = null;
     overDismissed = false;

@@ -12,7 +12,11 @@ class GameInfo {
   final int maxPlayers;
   const GameInfo(this.id, this.name, this.blurb, this.maxPlayers);
 
-  String get players => maxPlayers == 2 ? '2 players' : '2–$maxPlayers players';
+  String get players => id == 'tournament'
+      ? 'Several games'
+      : maxPlayers == 2
+      ? '2 players'
+      : '2–$maxPlayers players';
 }
 
 const List<GameInfo> games = [
@@ -30,7 +34,16 @@ const List<GameInfo> games = [
   ),
 ];
 
+/// Not a game itself: a queue of games played one after another.
+const GameInfo tournament = GameInfo(
+  'tournament',
+  'Tournament',
+  'Queue up several games. Points for every place add up.',
+  30,
+);
+
 GameInfo? gameById(String? id) {
+  if (id == tournament.id) return tournament;
   for (final g in games) {
     if (g.id == id) return g;
   }
@@ -48,6 +61,11 @@ class GameIcon extends StatelessWidget {
     final Widget inner = switch (id) {
       'bingo' => CustomPaint(painter: _BingoIconPainter()),
       'tictactoe' => CustomPaint(painter: _TttIconPainter()),
+      'tournament' => Icon(
+        Icons.emoji_events,
+        color: C.accent,
+        size: size * 0.62,
+      ),
       _ => Center(
         child: Text(
           '?',
@@ -165,39 +183,72 @@ class _TttIconPainter extends CustomPainter {
 
 /// The "Choose a game" popup. Returns the picked game's id. Games with fewer
 /// seats than [players] are shown but can't be picked.
+/// [withTournament] puts "Tournament" first (the lobby's game card); the
+/// tournament's own "Add game" leaves it out.
 Future<String?> pickGame(
   BuildContext context,
   String? current, {
   int players = 0,
+  bool withTournament = true,
+  String title = 'Choose a game',
 }) {
+  final list = [if (withTournament) tournament, ...games];
   return showDialog<String>(
     context: context,
-    builder: (c) => AlertDialog(
+    builder: (c) => Dialog(
       backgroundColor: C.panel,
-      title: const Text('Choose a game'),
-      content: Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: [
-          for (final g in games)
-            _GameTile(
-              game: g,
-              selected: g.id == current,
-              tooMany: players > g.maxPlayers,
-              onTap: () => Navigator.pop(c, g.id),
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: const Text('Cancel'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 20, 18, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (final g in list)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _GameTile(
+                            game: g,
+                            selected: g.id == current,
+                            tooMany: players > g.maxPlayers,
+                            onTap: () => Navigator.pop(c, g.id),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text('Cancel'),
+                ),
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
     ),
   );
 }
 
+/// One row in the picker: icon, name, who it's for and a one-line blurb.
 class _GameTile extends StatelessWidget {
   final GameInfo game;
   final bool selected, tooMany;
@@ -215,41 +266,60 @@ class _GameTile extends StatelessWidget {
       message: tooMany
           ? 'Too many players in the room for ${game.name}'
           : game.blurb,
-      child: InkWell(
-        onTap: tooMany ? null : onTap,
+      child: Material(
+        color: C.panel2,
         borderRadius: BorderRadius.circular(14),
-        child: Container(
-          width: 96,
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-          decoration: BoxDecoration(
-            color: C.panel2,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: selected ? C.accent : Colors.transparent,
-              width: 2,
+        child: InkWell(
+          onTap: tooMany ? null : onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected ? C.accent : Colors.transparent,
+                width: 2,
+              ),
             ),
-          ),
-          child: Opacity(
-            opacity: tooMany ? 0.4 : 1,
-            child: Column(
-              children: [
-                GameIcon(game.id, size: 56),
-                const SizedBox(height: 8),
-                Text(
-                  game.name,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  game.players,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: tooMany ? C.hit : C.muted,
+            child: Opacity(
+              opacity: tooMany ? 0.4 : 1,
+              child: Row(
+                children: [
+                  GameIcon(game.id, size: 52),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          game.name,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          tooMany
+                              ? 'Too many players for this game'
+                              : game.blurb,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: tooMany ? C.hit : C.muted,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  Text(
+                    game.players,
+                    style: const TextStyle(fontSize: 11.5, color: C.muted),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
