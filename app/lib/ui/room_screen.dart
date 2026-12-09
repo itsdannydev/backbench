@@ -56,8 +56,9 @@ class _RoomScreenState extends State<RoomScreen> {
   Future<void> _applySettings() async {
     final st = room.state;
     if (st == null || !st.isHost || st.phase != 'lobby') return;
-    final bingo = st.game == 'bingo';
-    final ttt = st.game == 'tictactoe';
+    final g = st.game == 'championship' ? st.champ?.game : st.game;
+    final bingo = g == 'bingo';
+    final ttt = g == 'tictactoe';
     final wordOk = _wordLen == _n;
     final body = <String, dynamic>{
       if (bingo && wordOk) ...{'n': _n, 'word': _word.text},
@@ -73,6 +74,7 @@ class _RoomScreenState extends State<RoomScreen> {
 
   @override
   void dispose() {
+    _guess.dispose();
     _applyTimer?.cancel();
     _word.dispose();
     _wordFocus.dispose();
@@ -96,6 +98,8 @@ class _RoomScreenState extends State<RoomScreen> {
           final st = room.shown ?? live;
           final Widget page = st.phase == 'lobby' || st.phase == 'starting'
               ? _lobby(st)
+              : st.champ?.running == true
+              ? _champPage(st)
               : _gamePage(st, live);
           if (live.phase != 'starting') return page;
           return Stack(
@@ -167,6 +171,16 @@ class _RoomScreenState extends State<RoomScreen> {
           visualDensity: VisualDensity.compact,
         ),
       ],
+      if (room.state?.champ?.running == true) ...[
+        const SizedBox(width: 2),
+        IconButton(
+          tooltip: 'Bracket',
+          onPressed: _showBracket,
+          icon: const Icon(Icons.account_tree_outlined, size: 22),
+          color: C.accent,
+          visualDensity: VisualDensity.compact,
+        ),
+      ],
       if (room.state?.isHost == true && !room.state!.isWaiting) ...[
         const SizedBox(width: 2),
         _RequestsBell(state: room.state!, room: room),
@@ -224,8 +238,11 @@ class _RoomScreenState extends State<RoomScreen> {
       }
     }
     final enough = st.players.length >= 2;
-    final bingo = st.game == 'bingo';
-    final ttt = st.game == 'tictactoe' ? st.ttt : null;
+    final champ = st.game == 'championship' ? st.champ : null;
+    // The game whose settings show: the room's, or the championship's.
+    final playGame = champ != null ? champ.game : st.game;
+    final bingo = playGame == 'bingo';
+    final ttt = playGame == 'tictactoe' ? st.ttt : null;
     final tour = st.game == 'tournament' ? st.tour : null;
     if (!_queueBusy) _queue = tour?.queue;
     return PageBody(
@@ -235,11 +252,16 @@ class _RoomScreenState extends State<RoomScreen> {
         children: [
           if (isHost)
             BigButton(
-              tour != null ? 'Start tournament' : 'Start game',
+              tour != null
+                  ? 'Start tournament'
+                  : champ != null
+                  ? 'Start championship'
+                  : 'Start game',
               onPressed:
                   enough &&
                       st.game != null &&
-                      (tour == null || tour.queue.isNotEmpty)
+                      (tour == null || tour.queue.isNotEmpty) &&
+                      (champ == null || champ.game != null)
                   ? () => room.act('/api/start')
                   : null,
             ),
@@ -255,6 +277,10 @@ class _RoomScreenState extends State<RoomScreen> {
                         ? 'Add a game first.'
                         : tour != null
                         ? 'The games are played in this order.'
+                        : champ != null && champ.game == null
+                        ? 'Choose the game for the matches.'
+                        : champ != null
+                        ? 'Players are drawn into a random bracket.'
                         : ttt != null
                         ? 'Who starts round 1 is random. Then you take turns.'
                         : 'Turn order is shuffled when you start.')
@@ -303,6 +329,10 @@ class _RoomScreenState extends State<RoomScreen> {
                     ],
                   ),
                 ),
+              if (champ != null) ...[
+                _champGameRow(st),
+                const SizedBox(height: 10),
+              ],
               if (!bingo && ttt == null)
                 Text.rich(
                   TextSpan(
@@ -444,6 +474,8 @@ class _RoomScreenState extends State<RoomScreen> {
         ? 'Update Backbench to play this game'
         : g == null
         ? (isHost ? 'Tap to pick what to play' : 'The host is choosing…')
+        : g.id == 'championship'
+        ? 'Knockout · up to 8 players${isHost ? ' · tap to change' : ''}'
         : g.id == 'tournament'
         ? '${st.tour?.queue.length ?? 0} '
               '${st.tour?.queue.length == 1 ? 'game' : 'games'}'
@@ -494,6 +526,513 @@ class _RoomScreenState extends State<RoomScreen> {
                 child: Padding(padding: const EdgeInsets.all(10), child: row),
               ),
             ),
+    );
+  }
+
+  /// Championship: which game every match plays. The host taps to choose.
+  Widget _champGameRow(GameState st) {
+    final c = st.champ!;
+    final g = gameById(c.game);
+    final row = Row(
+      children: [
+        GameIcon(c.game, size: 40),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                g == null ? 'Game for the matches' : 'Every match: ${g.name}',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              Text(
+                g == null
+                    ? (st.isHost ? 'Tap to choose' : 'The host is choosing…')
+                    : 'Players go 1v1; winners go through.',
+                style: const TextStyle(color: C.muted, fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+        if (st.isHost) const Icon(Icons.chevron_right, color: C.muted),
+      ],
+    );
+    if (!st.isHost) return row;
+    return Material(
+      color: C.panel2,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () async {
+          final id = await pickGame(
+            context,
+            c.game,
+            withTournament: false,
+            title: 'Game for the matches',
+          );
+          if (id != null && id != room.state?.champ?.game) {
+            await room.act('/api/champ', {'game': id});
+          }
+        },
+        child: Padding(padding: const EdgeInsets.all(10), child: row),
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------- championship
+
+  String _nameOf(GameState st, String? id) =>
+      st.players.where((p) => p.id == id).firstOrNull?.name ?? '—';
+
+  Widget _champPage(GameState st) {
+    final c = st.champ!;
+    if (st.phase == 'playing') {
+      final mine = c.myMatch;
+      final match = st.match;
+      if (match != null && mine != null) {
+        final top = _matchStrip(
+          '${c.roundName(mine)} · vs ${_nameOf(st, mine.opponentOf(st.me))}',
+        );
+        return _Shake(
+          trigger: room.buzzed,
+          child: match.game == 'tictactoe' && match.ttt != null
+              ? _tttGame(match, top: top)
+              : _game(match, top: top),
+        );
+      }
+      if (mine != null && mine.state == 'tiebreak') {
+        return _tieBreakPage(st, mine);
+      }
+      final w = st.watch;
+      final wm = c.watching == null
+          ? null
+          : c.matches.where((m) => m.id == c.watching).firstOrNull;
+      if (w != null && wm != null) return _watchPage(st, w, wm);
+    }
+    return _champLobby(st);
+  }
+
+  /// A strip under the header: what you're looking at, plus extras.
+  Widget _matchStrip(String text, {List<Widget> actions = const []}) =>
+      Container(
+        margin: const EdgeInsets.only(top: 6, bottom: 2),
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        decoration: BoxDecoration(
+          color: C.panel2,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.account_tree_outlined, size: 16, color: C.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            ...actions,
+          ],
+        ),
+      );
+
+  Widget _watchPage(GameState st, GameState w, ChampMatchView m) {
+    final c = st.champ!;
+    final names = '${_nameOf(st, m.a)} vs ${_nameOf(st, m.b)}';
+    final top = _matchStrip(
+      w.game == 'bingo'
+          ? "Watching $names · ${_nameOf(st, c.watchSide)}'s board"
+          : 'Watching $names · ${c.roundName(m)}',
+      actions: [
+        if (w.game == 'bingo')
+          IconButton(
+            tooltip:
+                "Show ${_nameOf(st, c.watchSide == m.a ? m.b : m.a)}'s "
+                'board',
+            onPressed: () => room.act('/api/watch', {
+              'match': m.id,
+              'side': c.watchSide == m.a ? m.b : m.a,
+            }),
+            icon: const Icon(Icons.swap_horiz, size: 20),
+            color: C.accent,
+            visualDensity: VisualDensity.compact,
+          ),
+        TextButton(
+          onPressed: () => room.act('/api/watch', {'match': null}),
+          child: const Text('Stop'),
+        ),
+      ],
+    );
+    return w.game == 'tictactoe' && w.ttt != null
+        ? _tttGame(w, top: top)
+        : _game(w, top: top);
+  }
+
+  final _guess = TextEditingController();
+
+  Widget _tieBreakPage(GameState st, ChampMatchView m) {
+    final tb = m.tb;
+    final other = m.opponentOf(st.me);
+    final otherName = _nameOf(st, other);
+    final mineGuess = tb?.mine;
+    final last = tb?.lastSecret;
+    String? lastText;
+    if (tb != null && last != null) {
+      final g1 = tb.lastGuesses[st.me], g2 = tb.lastGuesses[other];
+      lastText =
+          'Last try: the number was $last. '
+          'You ${g1 ?? 'didn\'t guess'}, $otherName ${g2 ?? 'didn\'t guess'}'
+          ' - still level, so again!';
+    }
+    Future<void> send() async {
+      final v = int.tryParse(_guess.text.trim());
+      if (v == null || v < 1 || v > 1000) {
+        toast('Guess a number from 1 to 1000.');
+        return;
+      }
+      if (await room.act('/api/guess', {'guess': v})) _guess.clear();
+    }
+
+    return PageBody(
+      children: [
+        _header(),
+        _matchStrip('${st.champ!.roundName(m)} · vs $otherName'),
+        Section(
+          title: 'Tie-break',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                "You and $otherName are level. There's a secret number from "
+                '1 to 1000: the closest guess wins.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15),
+              ),
+              const SizedBox(height: 14),
+              Center(
+                child: _Countdown(
+                  key: ValueKey('tb-${tb?.round}'),
+                  seconds: tb?.left ?? 0,
+                  total: 5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (mineGuess == null) ...[
+                TextField(
+                  controller: _guess,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  decoration: const InputDecoration(hintText: '1 – 1000'),
+                  onSubmitted: (_) => send(),
+                ),
+                const SizedBox(height: 10),
+                BigButton('Guess', onPressed: send),
+              ] else
+                Text(
+                  'Your guess: $mineGuess · '
+                  '${tb!.guessed.contains(other) ? 'revealing…' : 'waiting for $otherName…'}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              if (mineGuess == null && tb!.guessed.contains(other))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '$otherName has guessed.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: C.muted, fontSize: 13),
+                  ),
+                ),
+              if (lastText != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    lastText,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: C.muted, fontSize: 13),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Bracket, what's next for me, and the matches I can watch.
+  Widget _champLobby(GameState st) {
+    final c = st.champ!;
+    final live = [
+      for (final m in c.matches)
+        if (m.live && !m.has(st.me)) m,
+    ];
+    return PageBody(
+      bottom: c.done || c.ended
+          ? BigButton('Back to room', onPressed: () => room.act('/api/restart'))
+          : st.isHost
+          ? BigButton(
+              'End championship',
+              ghost: true,
+              onPressed: () async {
+                if (await confirm(
+                  context,
+                  'End the championship for everyone?',
+                )) {
+                  await room.act('/api/restart');
+                }
+              },
+            )
+          : null,
+      children: [
+        _header(),
+        _champStatus(st),
+        Section(
+          title: 'Bracket',
+          child: _Bracket(
+            champ: c,
+            names: {for (final p in st.players) p.id: p.name},
+            me: st.me,
+            onWatch: _watchMatch,
+          ),
+        ),
+        if (live.isNotEmpty)
+          Section(
+            title: 'Live matches',
+            child: Column(
+              children: [
+                for (final (i, m) in live.indexed)
+                  _PlayerRow(
+                    divider: i > 0,
+                    name:
+                        '${_nameOf(st, m.a)} vs ${_nameOf(st, m.b)}'
+                        ' · ${c.roundName(m)}',
+                    you: false,
+                    trailing: [
+                      if (m.state == 'tiebreak') const Tag('tie-break'),
+                      TextButton(
+                        onPressed: () => _watchMatch(m.id),
+                        child: const Text('Watch'),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        Section(
+          title: 'Log',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, l) in st.log.reversed.take(6).indexed)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text(
+                    l,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: i == 0 ? C.ink : C.muted,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _watchMatch(int id) async {
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    await room.act('/api/watch', {'match': id});
+  }
+
+  /// The card at the top of the championship screen.
+  Widget _champStatus(GameState st) {
+    final c = st.champ!;
+    Widget card(List<Widget> children) => Section(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: children,
+      ),
+    );
+    const big = TextStyle(fontSize: 20, fontWeight: FontWeight.w900);
+    const muted = TextStyle(color: C.muted, fontSize: 13.5);
+    if (c.ended) {
+      return card([
+        const Text('Championship ended', style: big),
+        const SizedBox(height: 4),
+        const Text(
+          'The host ended the championship. The bracket shows where it stopped.',
+          textAlign: TextAlign.center,
+          style: muted,
+        ),
+      ]);
+    }
+    if (c.done) {
+      final f = c.finalMatch, t3 = c.thirdMatch;
+      Widget place(String label, String? id, {bool first = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text('$label  ', style: muted),
+            Flexible(
+              child: Text(
+                _nameOf(st, id),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: first ? 22 : 16,
+                  fontWeight: FontWeight.w900,
+                  color: first ? C.accent : C.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      final champId = f?.winner;
+      return card([
+        const Icon(Icons.emoji_events, color: C.accent, size: 44),
+        Text(
+          champId == null
+              ? 'Championship over'
+              : champId == st.me
+              ? 'You are the champion!'
+              : '${_nameOf(st, champId)} is the champion!',
+          textAlign: TextAlign.center,
+          style: big,
+        ),
+        const SizedBox(height: 10),
+        place('Champion', champId, first: true),
+        if (f?.loser != null) place('Runner-up', f!.loser),
+        if (t3?.winner != null) place('3rd place', t3!.winner),
+      ]);
+    }
+    final mine = c.myMatch;
+    final last = c.lastDoneOf(st.me);
+    String? lastLine;
+    if (last != null) {
+      final other = _nameOf(st, last.opponentOf(st.me));
+      final score = last.score.isEmpty ? '' : ' ${last.score}';
+      lastLine = last.winner == st.me
+          ? (last.how == 'left' || last.how == 'walkover'
+                ? '$other is out - you go through.'
+                : 'You beat $other$score'
+                      '${last.how == 'tiebreak' ? ' on the tie-break' : ''}.')
+          : '$other beat you$score'
+                '${last.how == 'tiebreak' ? ' on the tie-break' : ''}.';
+    }
+    if (mine == null) {
+      return card([
+        const Text("You're out", style: big),
+        const SizedBox(height: 4),
+        Text(
+          '${lastLine ?? ''} Watch the other matches below.'.trim(),
+          textAlign: TextAlign.center,
+          style: muted,
+        ),
+      ]);
+    }
+    final otherId = mine.opponentOf(st.me);
+    final known = mine.aKnown && mine.bKnown;
+    String opponent() {
+      if (known) return 'vs ${_nameOf(st, otherId)}';
+      // Opponent not decided yet: name the match they come from.
+      final side = mine.a == st.me && mine.aKnown ? 1 : 0;
+      final from = mine.third
+          ? c.at(c.rounds - 2, side)
+          : c.at(mine.round - 1, mine.slot * 2 + side);
+      if (from == null) return 'Opponent to be decided';
+      return 'vs the ${mine.third ? 'loser' : 'winner'} of '
+          '${_nameOf(st, from.a)} and ${_nameOf(st, from.b)}';
+    }
+
+    return card([
+      Text(
+        mine.third
+            ? 'Your 3rd-place match'
+            : 'Your ${c.roundName(mine).toLowerCase()}',
+        style: muted,
+      ),
+      const SizedBox(height: 2),
+      Text(opponent(), textAlign: TextAlign.center, style: big),
+      if (mine.state == 'ready' && mine.startLeft != null) ...[
+        const SizedBox(height: 12),
+        _Countdown(
+          key: ValueKey('ready-${mine.id}'),
+          seconds: mine.startLeft!,
+          label: (s) => 'Match starting in ${s}s',
+        ),
+        const SizedBox(height: 10),
+        if (mine.go.contains(st.me))
+          const Text('Waiting for opponent to join…', style: muted)
+        else
+          BigButton('Start now', onPressed: () => room.act('/api/go')),
+      ] else if (!known) ...[
+        const SizedBox(height: 6),
+        const Text(
+          'Watch a live match while you wait.',
+          textAlign: TextAlign.center,
+          style: muted,
+        ),
+      ],
+      if (lastLine != null) ...[
+        const SizedBox(height: 8),
+        Text(lastLine, textAlign: TextAlign.center, style: muted),
+      ],
+    ]);
+  }
+
+  void _showBracket() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: C.panel,
+      isScrollControlled: true,
+      builder: (c) => ListenableBuilder(
+        listenable: room,
+        builder: (c, _) {
+          final st = room.state;
+          final ch = st?.champ;
+          if (st == null || ch == null || !ch.running) {
+            return const SizedBox(height: 80);
+          }
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Bracket',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 12),
+                  _Bracket(
+                    champ: ch,
+                    names: {for (final p in st.players) p.id: p.name},
+                    me: st.me,
+                    onWatch: _watchMatch,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Tap a live match to watch it.',
+                    style: TextStyle(color: C.muted, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1117,13 +1656,14 @@ class _RoomScreenState extends State<RoomScreen> {
 
   // ------------------------------------------------------------------ game
 
-  Widget _game(GameState st) {
+  Widget _game(GameState st, {Widget? top}) {
     final me = st.mePlayer;
     final last = st.last;
     final myTurn = st.myTurn;
     return PageBody(
       children: [
         _header(),
+        ?top,
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
@@ -1184,7 +1724,7 @@ class _RoomScreenState extends State<RoomScreen> {
                   trailing: [
                     if (st.phase == 'playing' &&
                         p.id == st.turn &&
-                        p.id != st.me)
+                        (p.id != st.me || st.spectating))
                       _BuzzButton(name: p.name, onTap: room.buzzCurrent),
                     _MiniWord(letters: st.letters, done: p.letters),
                     if (p.rank != null)
@@ -1324,7 +1864,7 @@ class _RoomScreenState extends State<RoomScreen> {
     return 'Game over';
   }
 
-  Widget _tttGame(GameState st) {
+  Widget _tttGame(GameState st, {Widget? top}) {
     final t = st.ttt!;
     final myTurn = st.myTurn;
     final cells = t.cells ?? const <String?>[];
@@ -1334,6 +1874,7 @@ class _RoomScreenState extends State<RoomScreen> {
     return PageBody(
       children: [
         _header(),
+        ?top,
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
@@ -1405,7 +1946,7 @@ class _RoomScreenState extends State<RoomScreen> {
                   trailing: [
                     if (st.phase == 'playing' &&
                         p.id == st.turn &&
-                        p.id != st.me)
+                        (p.id != st.me || st.spectating))
                       _BuzzButton(name: p.name, onTap: room.buzzCurrent),
                     if (p.rank != null)
                       Padding(
@@ -2913,7 +3454,14 @@ class _StartingPopup extends StatelessWidget {
 /// Big ticking number, kept smooth between polls.
 class _Countdown extends StatefulWidget {
   final double seconds;
-  const _Countdown({required this.seconds});
+  final double total; // for the ring: a full ring is this many seconds
+  final String Function(int left)? label; // text instead of the ring
+  const _Countdown({
+    super.key,
+    required this.seconds,
+    this.total = 3,
+    this.label,
+  });
   @override
   State<_Countdown> createState() => _CountdownState();
 }
@@ -2952,7 +3500,18 @@ class _CountdownState extends State<_Countdown> {
   Widget build(BuildContext context) {
     final ms = _end.difference(DateTime.now()).inMilliseconds;
     final left = (ms / 1000).ceil().clamp(0, 99);
-    final frac = (ms / 3000).clamp(0.0, 1.0);
+    final frac = (ms / (widget.total * 1000)).clamp(0.0, 1.0);
+    if (widget.label != null) {
+      return Text(
+        widget.label!(left),
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: C.accent,
+        ),
+      );
+    }
     return SizedBox(
       width: 72,
       height: 72,
@@ -2977,6 +3536,278 @@ class _CountdownState extends State<_Countdown> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ bracket
+
+/// Knockout bracket: rounds as columns, lines joining each pair of matches
+/// into the next. Scrolls sideways when it doesn't fit.
+class _Bracket extends StatelessWidget {
+  final ChampView champ;
+  final Map<String, String> names;
+  final String me;
+  final void Function(int matchId) onWatch;
+  const _Bracket({
+    required this.champ,
+    required this.names,
+    required this.me,
+    required this.onWatch,
+  });
+
+  static const double boxW = 150, boxH = 58, gapX = 30, unit = 74, labelH = 22;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = champ;
+    final rounds = c.rounds;
+    if (rounds == 0) return const SizedBox.shrink();
+    final first = 1 << (rounds - 1); // matches in round 1
+    final body = first * unit;
+    double cy(int round, int slot) {
+      final count = first >> round;
+      return labelH + (body / count) * (slot + 0.5);
+    }
+
+    final third = c.thirdMatch;
+    final thirdY = cy(rounds - 1, 0) + boxH / 2 + 34 + boxH / 2;
+    final double height = math.max(
+      labelH + body,
+      third == null ? 0.0 : thirdY + boxH / 2 + 4,
+    );
+    final width = rounds * (boxW + gapX) - gapX;
+    final boxes = <Widget>[];
+    for (var r = 0; r < rounds; r++) {
+      final m0 = c.at(r, 0);
+      boxes.add(
+        Positioned(
+          left: r * (boxW + gapX),
+          top: 0,
+          width: boxW,
+          child: Text(
+            m0 == null ? '' : c.roundName(m0),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: C.muted,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+    for (final m in c.matches) {
+      final x = m.round * (boxW + gapX);
+      final y = m.third ? thirdY : cy(m.round, m.slot);
+      if (m.third) {
+        boxes.add(
+          Positioned(
+            left: x,
+            top: y - boxH / 2 - 16,
+            width: boxW,
+            child: const Text(
+              '3rd place',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: C.muted,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        );
+      }
+      boxes.add(
+        Positioned(
+          left: x,
+          top: y - boxH / 2,
+          width: boxW,
+          height: boxH,
+          child: _MatchBox(
+            match: m,
+            names: names,
+            me: me,
+            onTap: m.live && !m.has(me) ? () => onWatch(m.id) : null,
+          ),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: CustomPaint(painter: _BracketLines(c, cy, boxW, gapX)),
+            ),
+            ...boxes,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BracketLines extends CustomPainter {
+  final ChampView c;
+  final double Function(int round, int slot) cy;
+  final double boxW, gapX;
+  _BracketLines(this.c, this.cy, this.boxW, this.gapX);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final dim = Paint()
+      ..color = C.edge
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    final lit = Paint()
+      ..color = C.accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final m in c.matches) {
+      if (m.third || m.round == 0) continue;
+      final x0 = (m.round - 1) * (boxW + gapX) + boxW;
+      final xm = x0 + gapX / 2, x1 = x0 + gapX;
+      final y = cy(m.round, m.slot);
+      for (final k in [0, 1]) {
+        final f = c.at(m.round - 1, m.slot * 2 + k);
+        if (f == null) continue;
+        final fy = cy(f.round, f.slot);
+        final won = f.state == 'done' && f.winner != null;
+        canvas.drawPath(
+          Path()
+            ..moveTo(x0, fy)
+            ..lineTo(xm, fy)
+            ..lineTo(xm, y)
+            ..lineTo(x1, y),
+          won ? lit : dim,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BracketLines old) => true;
+}
+
+class _MatchBox extends StatelessWidget {
+  final ChampMatchView match;
+  final Map<String, String> names;
+  final String me;
+  final VoidCallback? onTap;
+  const _MatchBox({
+    required this.match,
+    required this.names,
+    required this.me,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final m = match;
+    final mine = m.has(me);
+    Widget row(String? id, bool known) {
+      final done = m.state == 'done';
+      final won = done && id != null && id == m.winner;
+      final lost = done && id != null && id == m.loser;
+      final text = !known
+          ? 'TBD'
+          : id == null
+          ? (m.round == 0 && !m.third ? 'Bye' : '—')
+          : (names[id] ?? '?');
+      return Expanded(
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: won || id == me
+                      ? FontWeight.w800
+                      : FontWeight.w500,
+                  color: !known || id == null
+                      ? C.muted
+                      : won
+                      ? C.accent
+                      : lost
+                      ? C.muted
+                      : C.ink,
+                  decoration: lost ? TextDecoration.lineThrough : null,
+                  fontStyle: !known ? FontStyle.italic : null,
+                ),
+              ),
+            ),
+            if (won) const Icon(Icons.check, size: 14, color: C.accent),
+          ],
+        ),
+      );
+    }
+
+    final label = switch (m.state) {
+      'playing' => 'LIVE',
+      'tiebreak' => 'TIE-BREAK',
+      'ready' => 'STARTING',
+      'done' when m.how == 'bye' => '',
+      'done' when m.how == 'left' || m.how == 'walkover' => 'WALKOVER',
+      'done' when m.score.isNotEmpty => m.score,
+      _ => '',
+    };
+    final box = Material(
+      color: C.panel2,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(9, 5, 8, 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: mine
+                  ? C.accent
+                  : m.live
+                  ? C.hit
+                  : C.edge,
+              width: mine || m.live ? 1.6 : 1,
+            ),
+          ),
+          child: Column(children: [row(m.a, m.aKnown), row(m.b, m.bKnown)]),
+        ),
+      ),
+    );
+    if (label.isEmpty) return box;
+    // The state tag sits on the box's top edge, clear of the names.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(child: box),
+        Positioned(
+          right: 8,
+          top: -7,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(
+              color: m.live ? C.hit : C.panel,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: m.live ? C.hit : C.edge),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                color: m.live ? Colors.white : C.muted,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

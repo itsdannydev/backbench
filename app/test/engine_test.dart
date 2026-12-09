@@ -1180,4 +1180,416 @@ void main() {
       expect((s['players'] as List).length, 1);
     });
   });
+
+  group('championship', () {
+    // A room of [k] players with Championship chosen, playing [game].
+    ({String code, List<String> toks, List<String> ids}) champ(
+      int k, {
+      String game = 'tictactoe',
+    }) {
+      final r = room(k);
+      Map<String, dynamic> host(String path, [Map<String, dynamic>? x]) =>
+          e.runAction(path, {'code': r.code, 'token': r.toks[0], ...?x});
+      host('/api/game', {'game': 'championship'});
+      host('/api/champ', {'game': game});
+      host('/api/settings', {'size': 3, 'win': 3, 'rounds': 2});
+      final ids = [for (final t in r.toks) st(r.code, t)['me'] as String];
+      return (code: r.code, toks: r.toks, ids: ids);
+    }
+
+    /// Everyone still in checks in (so nobody counts as disconnected) and
+    /// the first one's view is returned.
+    Map<String, dynamic> pollAll(String code, Iterable<String> toks) {
+      Map<String, dynamic>? first;
+      for (final tk in toks) {
+        final room = e.rooms[code];
+        if (room == null) break;
+        if (room.players.any((q) => q.token == tk && !q.left)) {
+          final v = e.state(code, tk);
+          first ??= v;
+        }
+      }
+      return first!;
+    }
+
+    // Wait out a match countdown while everyone keeps polling.
+    void countdown(String code, Iterable<String> toks) {
+      for (var i = 0; i < champCountdown ~/ 3; i++) {
+        t += 3;
+        pollAll(code, toks);
+      }
+    }
+
+    Map<String, dynamic> champOf(String code, String tok) =>
+        st(code, tok)['champ'] as Map<String, dynamic>;
+
+    List<Map<String, dynamic>> matches(String code, String tok) => [
+      for (final m in champOf(code, tok)['matches'] as List)
+        m as Map<String, dynamic>,
+    ];
+
+    /// Play [m]'s tic-tac-toe match so that [winnerId] wins both rounds.
+    void winTtt(
+      String code,
+      Map<String, String> tokOf,
+      Room g,
+      String winnerId,
+    ) {
+      while (g.phase == 'playing') {
+        if (g.tPauseSince != null) {
+          t += 3.1;
+          pollAll(code, tokOf.values);
+          continue;
+        }
+        final p = g.order[g.turn];
+        // The winner fills the top row; the loser scatters (3, 7, 5 never
+        // make a line), so the winner takes every round.
+        final mine = p.id == winnerId ? const [0, 1, 2] : const [3, 7, 5, 6, 8];
+        final cell = mine.firstWhere((x) => g.tCells[x] == null);
+        e.runAction('/api/place', {
+          'code': code,
+          'token': tokOf[p.id],
+          'cell': cell,
+        });
+        pollAll(code, tokOf.values);
+      }
+    }
+
+    test('bracket: byes spread, 3rd place from 4 players', () {
+      expect(byeOrder(4), [0, 2, 1, 3]);
+      for (final (k, total, third) in [
+        (2, 1, false),
+        (3, 3, false),
+        (4, 4, true),
+        (5, 8, true),
+        (8, 8, true),
+      ]) {
+        e = BingoEngine();
+        final r = champ(k);
+        e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+        final ms = matches(r.code, r.toks[0]);
+        expect(ms.length, total, reason: '$k players');
+        expect(ms.any((m) => m['third'] == true), third, reason: '$k players');
+        // Every player is placed exactly once in round 1.
+        final placed = [
+          for (final m in ms.where((m) => m['round'] == 0)) ...[m['a'], m['b']],
+        ].whereType<String>().toSet();
+        expect(placed, r.ids.toSet(), reason: '$k players');
+        final byes = ms.where((m) => m['how'] == 'bye').length;
+        var size = 2;
+        while (size < k) {
+          size *= 2;
+        }
+        expect(byes, size - k, reason: '$k players');
+      }
+    });
+
+    test('limits: max 8, a game must be chosen, no late joins', () {
+      final r = room(9);
+      expect(
+        () => e.runAction('/api/game', {
+          'code': r.code,
+          'token': r.toks[0],
+          'game': 'championship',
+        }),
+        throwsA(isA<GameError>()),
+      );
+      e = BingoEngine();
+      final c = room(3);
+      e.runAction('/api/game', {
+        'code': c.code,
+        'token': c.toks[0],
+        'game': 'championship',
+      });
+      expect(st(c.code, c.toks[0])['max_limit'], 8);
+      expect(
+        () => e.runAction('/api/start', {'code': c.code, 'token': c.toks[0]}),
+        throwsA(
+          isA<GameError>().having((x) => x.message, 'msg', contains('game')),
+        ),
+      );
+    });
+
+    test('a 4-player championship: countdown, matches, final, 3rd place', () {
+      final r = champ(4);
+      final tokOf = {for (var i = 0; i < 4; i++) r.ids[i]: r.toks[i]};
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      var ms = matches(r.code, r.toks[0]);
+      expect(ms.where((m) => m['state'] == 'ready').length, 2);
+      expect(ms.first['start_left'], champCountdown);
+      // Nobody can move during the countdown.
+      expect(
+        () => e.runAction('/api/place', {
+          'code': r.code,
+          'token': r.toks[0],
+          'cell': 0,
+        }),
+        throwsA(isA<GameError>()),
+      );
+      countdown(r.code, r.toks);
+      ms = matches(r.code, r.toks[0]);
+      expect(ms.where((m) => m['state'] == 'playing').length, 2);
+      // Both semi-finals run at the same time; each player sees their own.
+      final c = e.rooms[r.code]!.champ!;
+      for (final m in c.matches.where((m) => m.round == 0)) {
+        final mine = st(r.code, tokOf[m.a]!);
+        expect(mine['match'], isNotNull);
+        expect(mine['match']['game'], 'tictactoe');
+        winTtt(r.code, tokOf, m.room!, m.a!);
+        expect(m.state, 'done');
+        expect(m.winner, m.a);
+        expect(m.score, '2–0');
+      }
+      pollAll(r.code, r.toks);
+      final f = c.finalMatch, third = c.third!;
+      expect([f.a, f.b], [c.at(0, 0)!.a, c.at(0, 1)!.a]);
+      expect([third.a, third.b], [c.at(0, 0)!.b, c.at(0, 1)!.b]);
+      expect(f.state, 'ready');
+      countdown(r.code, r.toks);
+      winTtt(r.code, tokOf, f.room!, f.b!);
+      winTtt(r.code, tokOf, third.room!, third.a!);
+      final s = pollAll(r.code, r.toks);
+      expect(s['phase'], 'over');
+      expect(s['champ']['done'], true);
+      expect(f.winner, c.at(0, 1)!.a);
+      expect(s['log'].last, contains('is the champion'));
+    });
+
+    test('Start now: a match begins once both its players tap it', () {
+      final r = champ(4);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      final c = e.rooms[r.code]!.champ!;
+      final m = c.at(0, 0)!, other = c.at(0, 1)!;
+      final tokOf = {for (var i = 0; i < 4; i++) r.ids[i]: r.toks[i]};
+      e.runAction('/api/go', {'code': r.code, 'token': tokOf[m.a]!});
+      expect(m.state, 'ready');
+      expect(matches(r.code, r.toks[0])[m.id]['go'], [m.a]);
+      e.runAction('/api/go', {'code': r.code, 'token': tokOf[m.b]!});
+      expect(m.state, 'playing');
+      expect(other.state, 'ready'); // the other match keeps its countdown
+      expect(
+        () => e.runAction('/api/go', {'code': r.code, 'token': tokOf[m.a]!}),
+        throwsA(isA<GameError>()),
+      );
+    });
+
+    test('ending early freezes the bracket until each player goes back', () {
+      final r = champ(4);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final c = e.rooms[r.code]!.champ!;
+      final playing = c.matches.where((m) => m.state == 'playing').length;
+      expect(
+        () => e.runAction('/api/restart', {'code': r.code, 'token': r.toks[1]}),
+        throwsA(isA<GameError>()),
+      );
+      e.runAction('/api/restart', {'code': r.code, 'token': r.toks[0]});
+      final s1 = st(r.code, r.toks[1]);
+      expect(s1['phase'], 'over');
+      expect(s1['champ']['ended'], true);
+      expect(s1['match'], isNull);
+      expect(s1['back'], false);
+      // Nothing moves on, and nothing can be played.
+      t += 30;
+      pollAll(r.code, r.toks);
+      expect(c.matches.where((m) => m.state == 'playing').length, playing);
+      for (final path in ['/api/place', '/api/go', '/api/guess']) {
+        expect(
+          () => e.runAction(path, {
+            'code': r.code,
+            'token': r.toks[1],
+            'cell': 0,
+            'guess': 5,
+          }),
+          throwsA(isA<GameError>()),
+        );
+      }
+      // Back to room clears it.
+      e.runAction('/api/restart', {'code': r.code, 'token': r.toks[0]});
+      final s0 = st(r.code, r.toks[0]);
+      expect(s0['phase'], 'lobby');
+      expect(s0['champ']['matches'], isEmpty);
+      expect(s0['champ']['ended'], false);
+    });
+
+    test('you can only watch someone else\'s live match', () {
+      final r = champ(4);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      final c = e.rooms[r.code]!.champ!;
+      final tokOf = {for (var i = 0; i < 4; i++) r.ids[i]: r.toks[i]};
+      final m = c.at(0, 0)!, other = c.at(0, 1)!;
+      Object? watch(Object? id) => e.runAction('/api/watch', {
+        'code': r.code,
+        'token': tokOf[m.a]!,
+        'match': id,
+      });
+      expect(() => watch(other.id), throwsA(isA<GameError>())); // not live yet
+      countdown(r.code, r.toks);
+      expect(() => watch(m.id), throwsA(isA<GameError>())); // own match
+      expect(() => watch('x'), throwsA(isA<GameError>()));
+      expect(() => watch(99), throwsA(isA<GameError>()));
+      watch(other.id);
+      expect(c.watching[m.a], isNotNull);
+      watch(null);
+      expect(c.watching[m.a], isNull);
+    });
+
+    test('a level match goes to a number-guess tie-break', () {
+      final r = champ(2);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final m = e.rooms[r.code]!.champ!.finalMatch;
+      // Force a drawn match.
+      m.room!.phase = 'over';
+      for (final q in m.room!.players) {
+        q.rank = 1;
+      }
+      pollAll(r.code, r.toks);
+      expect(m.state, 'tiebreak');
+      final tokOf = {r.ids[0]: r.toks[0], r.ids[1]: r.toks[1]};
+      m.secret = 500;
+      e.runAction('/api/guess', {
+        'code': r.code,
+        'token': tokOf[m.a],
+        'guess': 400,
+      });
+      expect(
+        () => e.runAction('/api/guess', {
+          'code': r.code,
+          'token': tokOf[m.a],
+          'guess': 450,
+        }),
+        throwsA(isA<GameError>()),
+      );
+      expect(m.state, 'tiebreak'); // waits for the other guess
+      // Same distance: another round.
+      e.runAction('/api/guess', {
+        'code': r.code,
+        'token': tokOf[m.b],
+        'guess': 600,
+      });
+      expect(m.state, 'tiebreak');
+      expect(m.tbRound, 2);
+      expect(m.tbLast!['secret'], 500);
+      // Only one guesses in time: they win.
+      e.runAction('/api/guess', {
+        'code': r.code,
+        'token': tokOf[m.b],
+        'guess': 1,
+      });
+      t += guessTime + 1;
+      final s = pollAll(r.code, r.toks);
+      expect(m.winner, m.b);
+      expect(m.how, 'tiebreak');
+      expect(s['phase'], 'over');
+    });
+
+    test(
+      'leaving: mid-match the other wins; a winner who leaves is replaced',
+      () {
+        final r = champ(4);
+        final tokOf = {for (var i = 0; i < 4; i++) r.ids[i]: r.toks[i]};
+        e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+        countdown(r.code, r.toks);
+        final c = e.rooms[r.code]!.champ!;
+        final s1 = c.at(0, 0)!, s2 = c.at(0, 1)!;
+        // s1: a player leaves mid-match.
+        e.runAction('/api/leave', {'code': r.code, 'token': tokOf[s1.b]});
+        expect(s1.state, 'done');
+        expect(s1.winner, s1.a);
+        expect(s1.how, 'left');
+        // s2 finishes, then its winner leaves before the final: the player
+        // they beat takes their place (and the 3rd-place slot empties).
+        winTtt(r.code, tokOf, s2.room!, s2.a!);
+        final f = c.finalMatch;
+        expect(f.b, s2.a);
+        final loser = s2.b;
+        e.runAction('/api/leave', {'code': r.code, 'token': tokOf[s2.a]});
+        expect(f.b, loser);
+        expect(s2.winner, loser);
+        // 3rd place: s1's leaver vs nobody -> nobody wins it.
+        expect(c.third!.state, 'done');
+        countdown(r.code, r.toks);
+        expect(f.state, 'playing');
+      },
+    );
+
+    test('spectators see a live match and can buzz', () {
+      final r = champ(4);
+      final tokOf = {for (var i = 0; i < 4; i++) r.ids[i]: r.toks[i]};
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final c = e.rooms[r.code]!.champ!;
+      final s1 = c.at(0, 0)!, s2 = c.at(0, 1)!;
+      winTtt(r.code, tokOf, s1.room!, s1.a!);
+      // s1's loser watches s2.
+      final w = e.runAction('/api/watch', {
+        'code': r.code,
+        'token': tokOf[s1.b],
+        'match': s2.id,
+      });
+      expect(w['watch']['spectating'], true);
+      expect(w['watch']['ttt'], isNotNull);
+      final turnBefore = s2.room!.turnSince;
+      t += 2;
+      pollAll(r.code, r.toks);
+      e.runAction('/api/buzz', {'code': r.code, 'token': tokOf[s1.b]});
+      expect(s2.room!.turnSince, greaterThan(turnBefore));
+      // Moves only work in your own match.
+      expect(
+        () => e.runAction('/api/place', {
+          'code': r.code,
+          'token': tokOf[s1.b],
+          'cell': 4,
+        }),
+        throwsA(isA<GameError>()),
+      );
+    });
+
+    test('host can end it early; back to the lobby with the same game', () {
+      final r = champ(3);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      expect(
+        () => e.runAction('/api/restart', {'code': r.code, 'token': r.toks[1]}),
+        throwsA(isA<GameError>()),
+      );
+      // First tap ends it (everyone sees it stop), the next goes back.
+      final ended = e.runAction('/api/restart', {
+        'code': r.code,
+        'token': r.toks[0],
+      });
+      expect(ended['phase'], 'over');
+      expect(ended['champ']['ended'], true);
+      final s = e.runAction('/api/restart', {
+        'code': r.code,
+        'token': r.toks[0],
+      });
+      expect(s['phase'], 'lobby');
+      expect(s['champ']['game'], 'tictactoe');
+      expect(s['champ']['matches'], isEmpty);
+    });
+
+    test('old clients must update before a championship starts', () {
+      final c = e.create({'build': 2, 'name': 'Host'});
+      final code = c['code'] as String, host = c['token'] as String;
+      final old = e.join({'code': code, 'name': 'Old'})['token'];
+      e.runAction('/api/accept', {
+        'code': code,
+        'token': host,
+        'id': e.state(code, old)['me'],
+      });
+      e.runAction('/api/game', {
+        'code': code,
+        'token': host,
+        'game': 'championship',
+      });
+      e.runAction('/api/champ', {'code': code, 'token': host, 'game': 'bingo'});
+      expect(
+        () => e.runAction('/api/start', {'code': code, 'token': host}),
+        throwsA(
+          isA<GameError>().having((x) => x.message, 'm', contains('update')),
+        ),
+      );
+    });
+  });
 }

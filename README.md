@@ -3,7 +3,7 @@
 **Party games for friends in the same room. No internet, no accounts.**
 One phone hosts; everyone else joins from the Android app or from **any web browser** on the same Wi-Fi or hotspot.
 
-Games so far: **Bingo** and **Tic-tac-toe**, plus **Tournaments** that string them together. More are on the way.
+Games so far: **Bingo** and **Tic-tac-toe**, plus **Tournaments** that string them together and **Championships**, knockout brackets of 1v1 matches. More are on the way.
 
 **[Download the latest release](https://github.com/itsdannydev/backbench/releases/latest)**
 
@@ -29,6 +29,11 @@ Games so far: **Bingo** and **Tic-tac-toe**, plus **Tournaments** that string th
   - the host queues up several games (the same game can appear more than once), each with its own settings, and drags them into order,
   - every game awards points by place: 10, 7, 5 and 2 for the top four, then 2 each, except last place gets 0 (from 5 players),
   - after each game its results slide into the overall standings, and a leaderboard is available at any time.
+- **Championships** (2–8 players):
+  - a knockout bracket of 1v1 matches in one game, drawn at random, with byes when the player count isn't 2, 4 or 8,
+  - matches in the same round run at the same time, and each one starts as soon as both its players are known,
+  - drawn matches are settled by a quick tie-break: closest guess to a secret number from 1 to 1000 wins,
+  - players who are waiting or knocked out can watch live matches, and there's a 3rd-place match from 4 players.
 - **Keeps running in the background:** hosting continues while the phone is locked, with a notification.
 - **In-app updates:** new versions download and install from GitHub Releases.
 

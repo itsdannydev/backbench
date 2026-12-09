@@ -402,6 +402,10 @@ def forfeit_if_disconnected(room):
 def tick(room):
     """Time-based game rules; run on every request since there's no timer thread."""
     start_if_due(room)
+    if champ_running(room):
+        if room["phase"] == "playing":
+            champ_tick(room)
+        return
     forfeit_if_disconnected(room)
     if room["game"] == "tictactoe":
         ttt_next_round_if_due(room)
@@ -489,7 +493,8 @@ def ttt_finish(room):
 
 
 def ttt_view(room):
-    if room["game"] != "tictactoe":
+    c = room.get("champ")
+    if room["game"] != "tictactoe" and not (c is not None and c["game"] == "tictactoe"):
         return None
     started = room["phase"] in ("playing", "over") and room["t_round"] > 0
     return {
@@ -510,7 +515,7 @@ def ttt_view(room):
 def clean_game(g):
     if g is None or g == "":
         return None
-    if g == TOURNAMENT:
+    if g in (TOURNAMENT, CHAMPIONSHIP):
         return g
     if g not in GAMES:
         raise GameError("Unknown game.")
@@ -582,6 +587,8 @@ def new_tour():
 def room_limit(room):
     """Highest "max players" the room's game allows. For a tournament, the
     smallest of the queued games' limits."""
+    if room["champ"] is not None:
+        return CHAMP_MAX_PLAYERS
     t = room["tour"]
     if t is None:
         return max_players_for(room["game"])
@@ -653,11 +660,12 @@ def view(room, me):
     # Old clients don't know "starting": they stay where the start came from.
     phase = (room["start_from"] if room["phase"] == "starting" and not handles_back(me)
              else room["phase"])
-    playing = room["phase"] in ("playing", "over")
+    playing = room["phase"] in ("playing", "over") and not champ_running(room)
     called = room["calledset"] if playing else set()
     n = room["n"]
     src = room["order"] if playing else room["players"]
-    turning = room["phase"] == "playing" and room["t_pause_since"] is None
+    turning = (room["phase"] == "playing" and room["t_pause_since"] is None
+               and bool(room["order"]))
     players = []
     for q in src:
         lines = count_lines(q["board"], called, n) if playing and q["board"] else 0
@@ -702,7 +710,414 @@ def view(room, me):
                     for w in room["waiting"]],
         "ttt": ttt_view(room),
         "tour": tour_view(room),
+        "champ": champ_view(room, me),
+        **champ_game_views(room, me),
     }
+
+
+# ---------------------------------------------------------------- championship
+# One game, knockout bracket of 1v1 matches played at the same time. Each
+# match runs as a hidden two-player room.
+
+CHAMPIONSHIP = "championship"
+CHAMP_MAX_PLAYERS = 8
+CHAMP_COUNTDOWN = 15   # before a match starts (both can skip with Start now)
+GUESS_TIME = 5         # seconds to enter a tie-break guess
+GUESS_MAX = 1000
+CHAMP_BUILD = 1        # first app build whose client can play a championship
+
+
+def new_champ():
+    return {"game": None, "matches": [], "rounds": 0, "done": False,
+            "ended": False,  # the host ended it early
+            "watching": {}}  # player id -> (match id, side)
+
+
+def champ_running(room):
+    c = room.get("champ")
+    return c is not None and bool(c["matches"])
+
+
+def new_match(mid, rnd, slot, third=False):
+    return {"id": mid, "round": rnd, "slot": slot, "third": third,
+            "a": None, "b": None, "a_known": False, "b_known": False,
+            "state": "waiting",  # waiting | ready | playing | tiebreak | done
+            "winner": None, "loser": None,
+            "how": "",  # "" | bye | walkover | left | tiebreak
+            "score": "", "start_at": 0, "go": set(), "room": None,
+            "tb_round": 0, "secret": 0, "tb_until": 0, "guesses": {}, "tb_last": None}
+
+
+def m_has(m, pid):
+    return (m["a_known"] and m["a"] == pid) or (m["b_known"] and m["b"] == pid)
+
+
+def m_live(m):
+    return m["state"] in ("playing", "tiebreak")
+
+
+def champ_at(c, rnd, slot):
+    for m in c["matches"]:
+        if not m["third"] and m["round"] == rnd and m["slot"] == slot:
+            return m
+    return None
+
+
+def champ_third(c):
+    for m in c["matches"]:
+        if m["third"]:
+            return m
+    return None
+
+
+def match_of(c, pid):
+    """The match a player is in (or waiting for), if any."""
+    for m in c["matches"]:
+        if m["state"] != "done" and m_has(m, pid):
+            return m
+    return None
+
+
+def bye_order(pairs):
+    """First-round pairs that get a bye, spread out (bit-reversed order)."""
+    bits = pairs.bit_length() - 1
+    return [int(format(i, f"0{bits}b")[::-1], 2) if bits else 0 for i in range(pairs)]
+
+
+def by_id(room, pid):
+    if pid is None:
+        return None
+    for q in room["players"]:
+        if q["id"] == pid:
+            return q
+    return None
+
+
+def champ_begin(room):
+    """Seed a knockout bracket: random order, byes spread over the first
+    round, a 3rd-place match from 4 players up."""
+    c = room["champ"]
+    players = active_players(room)[:]
+    random.shuffle(players)
+    k = len(players)
+    size = 2
+    while size < k:
+        size *= 2
+    c.update(rounds=size.bit_length() - 1, done=False, matches=[], watching={})
+    mid = 0
+    for r in range(c["rounds"]):
+        for i in range(size >> (r + 1)):
+            c["matches"].append(new_match(mid, r, i))
+            mid += 1
+    if k >= 4:
+        c["matches"].append(new_match(mid, c["rounds"] - 1, 1, third=True))
+    pairs = size // 2
+    byes = set(bye_order(pairs)[:size - k])
+    nxt = 0
+    for i in range(pairs):
+        m = champ_at(c, 0, i)
+        m["a_known"] = m["b_known"] = True
+        m["a"] = players[nxt]["id"]
+        nxt += 1
+        if i not in byes:
+            m["b"] = players[nxt]["id"]
+            nxt += 1
+    for q in room["players"]:
+        q["board"], q["rank"], q["wins"] = None, None, 0
+    room.update(phase="playing", order=[], log=[])
+    log(room, "Championship: " + ", ".join(q["name"] for q in players))
+    champ_tick(room)
+
+
+def champ_tick(room):
+    """Move the championship along: play out matches, resolve tie-breaks,
+    fill the next round, start matches whose countdown ran out."""
+    c = room["champ"]
+    if c["ended"]:
+        return
+    changed = True
+    while changed:
+        changed = False
+        for m in c["matches"]:
+            if m["state"] == "done":
+                continue
+            a, b = by_id(room, m["a"]), by_id(room, m["b"])
+            gone_a = m["a_known"] and (a is None or a["left"])
+            gone_b = m["b_known"] and (b is None or b["left"])
+            if m_live(m) and (gone_a or gone_b):
+                # Someone left mid-match: the other player goes through.
+                champ_done(room, m, m["b"] if gone_a else m["a"], "left")
+                changed = True
+                continue
+            if m["state"] == "playing":
+                g = m["room"]
+                tick(g)
+                if g["phase"] == "over":
+                    champ_result(room, m)
+                    changed = True
+                continue
+            if m["state"] == "tiebreak":
+                if len(m["guesses"]) == 2 or now() >= m["tb_until"] + TURN_GRACE:
+                    tie_break_resolve(room, m)
+                    changed = True
+                continue
+            if not (m["a_known"] and m["b_known"]):
+                continue
+            if gone_a or gone_b:
+                bye = m["round"] == 0 and not m["third"] and (m["a"] is None or m["b"] is None)
+                champ_done(room, m, (None if gone_b else m["b"]) if gone_a else m["a"],
+                           "bye" if bye else "walkover")
+                changed = True
+            elif m["state"] == "waiting":
+                m["state"] = "ready"
+                m["start_at"] = now() + CHAMP_COUNTDOWN
+                changed = True
+            elif m["state"] == "ready" and (now() >= m["start_at"]
+                                            or (m["a"] in m["go"] and m["b"] in m["go"])):
+                champ_play(room, m, a, b)
+                changed = True
+    f, t3 = champ_at(c, c["rounds"] - 1, 0), champ_third(c)
+    if not c["done"] and f["state"] == "done" and (t3 is None or t3["state"] == "done"):
+        c["done"] = True
+        room["phase"] = "over"
+        w = by_id(room, f["winner"])
+        log(room, "Championship over" if w is None else f"{w['name']} is the champion!")
+        touch(room)
+
+
+def champ_play(room, m, a, b):
+    g = {
+        "code": f"{room['code']}:{m['id']}", "n": room["n"], "word": room["word"],
+        "phase": "lobby", "host": room["host"], "players": [a, b], "order": [],
+        "turn": 0, "turn_since": 0, "called": [], "calledset": set(), "log": [],
+        "v": 0, "active": now(), "waiting": [], "denied": {}, "max": 2,
+        "bonus_for": None, "turn_time": room["turn_time"], "game": room["champ"]["game"],
+        "max_pref": 2, "start_kind": "game", "start_from": "lobby", "start_at": 0,
+        "over_marked": False, "t_size": room["t_size"], "t_win": room["t_win"],
+        "t_rounds": room["t_rounds"], "t_round": 0, "t_cells": [], "t_line": None,
+        "t_last": None, "t_draws": 0, "t_pause_since": None, "tour": None,
+        "champ": None, "is_match": True,
+    }
+    start_game(g, [a, b])
+    m["room"] = g
+    m["state"] = "playing"
+    touch(room)
+
+
+def champ_result(room, m):
+    """A match's game just ended: a winner, or a tie-break if level."""
+    a, b = by_id(room, m["a"]), by_id(room, m["b"])
+    if m["room"]["game"] == "tictactoe":
+        m["score"] = f"{a['wins']}–{b['wins']}"
+    if a["rank"] == b["rank"]:
+        log(room, f"{a['name']} and {b['name']} are level - tie-break!")
+        tie_break_start(m)
+    else:
+        w = a if (a["rank"] or 99) < (b["rank"] or 99) else b
+        champ_done(room, m, w["id"], "")
+
+
+def tie_break_start(m):
+    m["state"] = "tiebreak"
+    m["tb_round"] += 1
+    m["secret"] = random.randint(1, GUESS_MAX)
+    m["tb_until"] = now() + GUESS_TIME
+    m["guesses"] = {}
+
+
+def tie_break_resolve(room, m):
+    """Closest guess wins; level (or nobody guessed) means another round.
+    If only one player guessed in time, they win."""
+    ga, gb = m["guesses"].get(m["a"]), m["guesses"].get(m["b"])
+    m["tb_last"] = {"secret": m["secret"], "guesses": dict(m["guesses"])}
+    w = None
+    if ga is not None and gb is not None:
+        da, db = abs(ga - m["secret"]), abs(gb - m["secret"])
+        if da != db:
+            w = m["a"] if da < db else m["b"]
+    elif ga is not None:
+        w = m["a"]
+    elif gb is not None:
+        w = m["b"]
+    if w is None:
+        tie_break_start(m)
+    else:
+        champ_done(room, m, w, "tiebreak")
+
+
+def champ_done(room, m, winner, how):
+    c = room["champ"]
+    m["state"] = "done"
+    m["how"] = how
+    m["winner"] = winner
+    m["loser"] = None if winner is None else (m["b"] if winner == m["a"] else m["a"])
+    w, l = by_id(room, winner), by_id(room, m["loser"])
+    if how in ("", "tiebreak", "left") and w is not None and l is not None:
+        log(room, f"{w['name']} beat {l['name']}"
+                  + (f" {m['score']}" if m["score"] else "")
+                  + (" on the tie-break" if how == "tiebreak" else "")
+                  + (f" ({l['name']} left)" if how == "left" else ""))
+    if m["third"]:
+        return
+    nxt = champ_at(c, m["round"] + 1, m["slot"] // 2)
+    side = "a" if m["slot"] % 2 == 0 else "b"
+    if nxt is not None:
+        nxt[side] = winner
+        nxt[side + "_known"] = True
+    t3 = champ_third(c)
+    if t3 is not None and m["round"] == c["rounds"] - 2:
+        t3[side] = m["loser"]
+        t3[side + "_known"] = True
+
+
+def champ_leave(room, p):
+    """A player left. If they had won their way into a match that hasn't
+    started, the player they beat takes their place."""
+    c = room["champ"]
+    c["watching"].pop(p["id"], None)
+    m = match_of(c, p["id"])
+    if m is not None and not m["third"] and m["round"] > 0 and m["state"] in ("waiting", "ready"):
+        side = 0 if (m["a_known"] and m["a"] == p["id"]) else 1
+        f = champ_at(c, m["round"] - 1, m["slot"] * 2 + side)
+        up = by_id(room, f["loser"]) if f is not None else None
+        busy = match_of(c, up["id"]) if up is not None else None
+        if (f is not None and f["winner"] == p["id"] and up is not None and not up["left"]
+                and (busy is None or (busy["third"] and not m_live(busy)))):
+            f["winner"], f["loser"] = up["id"], p["id"]
+            m["a" if side == 0 else "b"] = up["id"]
+            m["state"] = "waiting"
+            if busy is not None:
+                # They were heading for the 3rd-place match: that slot is empty now.
+                if busy["a"] == up["id"]:
+                    busy["a"] = None
+                if busy["b"] == up["id"]:
+                    busy["b"] = None
+                busy["state"] = "waiting"
+            log(room, f"{up['name']} takes {p['name']}'s place")
+    champ_tick(room)
+
+
+def champ_room_for(room, p, buzz):
+    """The match room a move or buzz goes to."""
+    c = room["champ"]
+    m = match_of(c, p["id"])
+    if m is not None and m["state"] == "playing":
+        return m["room"]
+    if buzz:
+        w = c["watching"].get(p["id"])
+        if w is not None:
+            wm = c["matches"][w[0]]
+            if wm["state"] == "playing":
+                return wm["room"]
+    raise GameError("You're not in a match right now.")
+
+
+def act_guess(room, p, d):
+    """Tie-break guess (1-1000)."""
+    c = room["champ"]
+    m = match_of(c, p["id"]) if c is not None else None
+    if m is None or m["state"] != "tiebreak" or room["phase"] != "playing":
+        raise GameError("There is no tie-break right now.")
+    try:
+        g = int(d.get("guess"))
+    except (TypeError, ValueError):
+        g = None
+    if g is None or not 1 <= g <= GUESS_MAX:
+        raise GameError(f"Guess a number from 1 to {GUESS_MAX}.")
+    if p["id"] in m["guesses"]:
+        raise GameError("You already guessed.")
+    m["guesses"][p["id"]] = g
+    champ_tick(room)
+
+
+def act_go(room, p, d):
+    """Start now: the match begins as soon as both its players tapped it."""
+    c = room["champ"]
+    m = match_of(c, p["id"]) if c is not None else None
+    if m is None or m["state"] != "ready" or room["phase"] != "playing":
+        raise GameError("Your match isn't about to start.")
+    m["go"].add(p["id"])
+    champ_tick(room)
+
+
+def act_watch(room, p, d):
+    """Spectate a match (None to stop). `side` picks whose bingo board to show."""
+    c = room["champ"]
+    if c is None or not c["matches"] or room["phase"] != "playing":
+        raise GameError("No championship running.")
+    raw = d.get("match")
+    if raw is None:
+        c["watching"].pop(p["id"], None)
+        return
+    try:
+        mid = int(raw)
+    except (TypeError, ValueError):
+        raise GameError("No such match.")
+    if not 0 <= mid < len(c["matches"]):
+        raise GameError("No such match.")
+    m = c["matches"][mid]
+    if m_has(m, p["id"]):
+        raise GameError("That's your own match.")
+    if m["state"] not in ("playing", "tiebreak"):
+        raise GameError("That match isn't being played.")
+    side = d.get("side") if isinstance(d.get("side"), str) else None
+    c["watching"][p["id"]] = (mid, m["b"] if side == m["b"] else m["a"])
+
+
+def champ_view(room, me):
+    c = room["champ"]
+    if c is None:
+        return None
+
+    def tb(m):
+        return {
+            "round": m["tb_round"],
+            "left": round(max(0.0, m["tb_until"] - now()), 1),
+            "guessed": [pid for pid in (m["a"], m["b"]) if pid in m["guesses"]],
+            "mine": m["guesses"].get(me["id"]),
+            "last": m["tb_last"],
+        }
+
+    mine = match_of(c, me["id"])
+    w = c["watching"].get(me["id"])
+    return {
+        "game": c["game"],
+        "rounds": c["rounds"],
+        "done": c["done"],
+        "ended": c["ended"],
+        "mine": mine["id"] if mine else None,
+        "watching": w[0] if w else None,
+        "watch_side": w[1] if w else None,
+        "matches": [{
+            "id": m["id"], "round": m["round"], "slot": m["slot"], "third": m["third"],
+            "a": m["a"], "b": m["b"], "a_known": m["a_known"], "b_known": m["b_known"],
+            "state": m["state"], "winner": m["winner"], "loser": m["loser"],
+            "how": m["how"], "score": m["score"],
+            "start_left": round(max(0.0, m["start_at"] - now()), 1)
+                          if m["state"] == "ready" else None,
+            "go": sorted(m["go"]) if m["state"] == "ready" else [],
+            "tb": tb(m) if m["state"] == "tiebreak" or m["tb_last"] is not None else None,
+        } for m in c["matches"]],
+    }
+
+
+def champ_game_views(room, me):
+    """The game views a championship player needs: their own match, and the
+    match they're watching (seen from one of its players)."""
+    c = room["champ"]
+    if c is None or not c["matches"] or room["phase"] != "playing":
+        return {}
+    out = {}
+    mine = match_of(c, me["id"])
+    if mine is not None and mine["state"] == "playing":
+        out["match"] = view(mine["room"], me)
+    w = c["watching"].get(me["id"])
+    if w is not None:
+        m = c["matches"][w[0]]
+        side = by_id(room, w[1])
+        if m["room"] is not None and side is not None and m["state"] != "done":
+            out["watch"] = {**view(m["room"], side), "spectating": True}
+    return out
 
 
 # ---------------------------------------------------------------- API actions
@@ -733,6 +1148,8 @@ def api_create(d):
         "t_round": 0, "t_cells": [], "t_line": None, "t_last": None,
         "t_draws": 0, "t_pause_since": None,
         "tour": None,  # set while the room's game is a tournament
+        "champ": None,  # set while the room's game is a championship
+        "is_match": False,  # a championship match, not a real room
     }
     return {"code": code, "token": p["token"]}
 
@@ -799,8 +1216,20 @@ def act_game(room, p, d):
     if game == TOURNAMENT:
         if room["tour"] is None:
             room["tour"] = new_tour()
+        room["champ"] = None
         room["game"] = game
         room["max"] = min(room["max_pref"], room_limit(room))
+        return
+    if game == CHAMPIONSHIP:
+        k = len(active_players(room))
+        if k > CHAMP_MAX_PLAYERS:
+            raise GameError(f"A championship is for up to {CHAMP_MAX_PLAYERS} players. "
+                            f"There are {k} in the room.")
+        if room["champ"] is None:
+            room["champ"] = new_champ()
+        room["tour"] = None
+        room["game"] = game
+        room["max"] = min(room["max_pref"], CHAMP_MAX_PLAYERS)
         return
     limit, k = max_players_for(game), len(active_players(room))
     if k > limit:
@@ -809,8 +1238,25 @@ def act_game(room, p, d):
     if room["turn_time"] == default_turn_time_for(room["game"]):
         room["turn_time"] = default_turn_time_for(game)
     room["tour"] = None
+    room["champ"] = None
     room["game"] = game
     room["max"] = min(room["max_pref"], limit)
+
+
+def act_champ(room, p, d):
+    """Host picks the game every championship match plays (lobby only)."""
+    require_host(room, p)
+    c = room["champ"]
+    if c is None:
+        raise GameError("Choose Championship first.")
+    if room["phase"] != "lobby":
+        raise GameError("The game can only change in the lobby.")
+    game = d.get("game")
+    if not isinstance(game, str) or game not in GAMES:
+        raise GameError("Unknown game.")
+    if room["turn_time"] == default_turn_time_for(c["game"]):
+        room["turn_time"] = default_turn_time_for(game)
+    c["game"] = game
 
 
 def act_tour(room, p, d):
@@ -872,6 +1318,17 @@ def act_start(room, p, d):
     players = [q for q in room["players"] if not q["left"]]
     if len(players) < MIN_PLAYERS:
         raise GameError(f"Need at least {MIN_PLAYERS} players.")
+    c = room["champ"]
+    if c is not None:
+        if c["game"] is None:
+            raise GameError("Choose the championship's game.")
+        if len(players) > CHAMP_MAX_PLAYERS:
+            raise GameError(f"A championship is for up to {CHAMP_MAX_PLAYERS} players.")
+        for q in players:
+            if q["build"] < CHAMP_BUILD:
+                raise GameError(f"{q['name']} needs to update the app to play Championship.")
+        launch(room, p, "champ", "lobby")
+        return
     t = room["tour"]
     if t is not None:
         if not t["queue"]:
@@ -918,7 +1375,9 @@ def begin(room):
         return
     for q in room["players"]:
         q["back"] = True
-    if room["start_kind"] == "next" and t is not None:
+    if room["start_kind"] == "champ" and room["champ"] is not None:
+        champ_begin(room)
+    elif room["start_kind"] == "next" and t is not None:
         t["index"] += 1
         tour_start_game(room)
     elif room["start_kind"] == "tour" and t is not None:
@@ -1077,6 +1536,10 @@ def act_leave(room, p, d):
     if room["host"] == p["id"]:
         room["host"] = remaining[0]["id"]
         log(room, f"{remaining[0]['name']} is now the host")
+    if champ_running(room):
+        if room["phase"] == "playing":
+            champ_leave(room, p)
+        return
     if room["phase"] == "playing":
         if len(competing(room)) <= 1:
             finish_game(room)
@@ -1091,8 +1554,20 @@ def act_restart(room, p, d):
     if room["phase"] in ("lobby", "starting"):
         p["back"] = True
         return
+    c = room["champ"]
+    if c is not None and c["matches"] and room["phase"] == "playing":
+        # Ending a championship early: everyone sees it stop (bracket as it
+        # was), then each player goes back to the room in their own time.
+        require_host(room, p)
+        log(room, f"{p['name']} ended the championship")
+        room["phase"] = "over"
+        c["ended"] = True
+        c["watching"] = {}
+        return
     if room["phase"] != "over":
         raise GameError("The game is still running.")
+    if c is not None:
+        c.update(matches=[], rounds=0, done=False, ended=False, watching={})
     t = room["tour"]
     if t is not None and t["index"] >= 0:
         if not t["done"]:
@@ -1143,6 +1618,10 @@ ACTIONS = {
     "/api/tour": act_tour,
     "/api/next": act_next,
     "/api/ready": act_ready,
+    "/api/champ": act_champ,
+    "/api/guess": act_guess,
+    "/api/go": act_go,
+    "/api/watch": act_watch,
 }
 
 
@@ -1163,6 +1642,13 @@ def run_action(path, d):
     purge_waiting(room)
     tick(room)
     after_update(room)
+    # In a championship, moves and buzzes go to a match's own room.
+    if (champ_running(room) and room["phase"] == "playing"
+            and fn in (act_call, act_place, act_buzz)):
+        fn(champ_room_for(room, p, fn is act_buzz), p, d)
+        champ_tick(room)
+        touch(room)
+        return view(room, p)
     if fn(room, p, d) == "gone":
         return {"gone": True}
     after_update(room)

@@ -65,6 +65,7 @@ int tttDefaultWin(int size) => size == 3 ? 3 : 4;
 String? cleanGame(Object? g) {
   if (g == null || g == '') return null;
   if (g == tournamentId) return tournamentId;
+  if (g == championshipId) return championshipId;
   if (g is! String || !gameIds.contains(g)) throw GameError('Unknown game.');
   return g;
 }
@@ -164,6 +165,91 @@ class Tour {
   late (int, String, int, int, int, int) saved;
 }
 
+// Championships: one game, knockout bracket of 1v1 matches played at the
+// same time. Each match runs as a hidden two-player Room.
+const String championshipId = 'championship';
+const int champMaxPlayers = 8;
+const double champCountdown =
+    15; // before a match starts (both can skip with Start now)
+const double guessTime = 5; // seconds to enter a tie-break guess
+const int guessMax = 1000;
+
+/// First app build whose client can play a championship (see
+/// [backToRoomBuild] for how build numbers work).
+const int champBuild = 1;
+
+class ChampMatch {
+  final int id, round, slot; // round 0 = first round
+  final bool third; // the 3rd-place match
+  String? a, b; // player ids; null = nobody (bye / empty)
+  bool aKnown = false, bKnown = false; // whether the slot is decided yet
+  String state = 'waiting'; // waiting | ready | playing | tiebreak | done
+  String? winner, loser;
+  String how = ''; // '' | bye | walkover | left | tiebreak
+  String score = ''; // e.g. "2–1" for tic-tac-toe
+  double startAt = 0; // while 'ready'
+  final Set<String> go = {}; // players who tapped Start now
+  Room? room; // while playing (and kept for the final board)
+  // Tie-break: closest guess to a secret number wins.
+  int tbRound = 0, secret = 0;
+  double tbUntil = 0;
+  final Map<String, int> guesses = {};
+  Json? tbLast; // the previous tie-break round, revealed
+  ChampMatch(this.id, this.round, this.slot, {this.third = false});
+
+  bool has(String id) => (aKnown && a == id) || (bKnown && b == id);
+  bool get live => state == 'playing' || state == 'tiebreak';
+}
+
+class Champ {
+  String? game; // the game every match plays
+  List<ChampMatch> matches = [];
+  int rounds = 0;
+  bool done = false;
+  bool ended = false; // the host ended it early
+  final Map<String, (int, String?)> watching = {}; // player -> (match, side)
+  bool get running => matches.isNotEmpty;
+
+  ChampMatch? at(int round, int slot) {
+    for (final m in matches) {
+      if (!m.third && m.round == round && m.slot == slot) return m;
+    }
+    return null;
+  }
+
+  ChampMatch? get third {
+    for (final m in matches) {
+      if (m.third) return m;
+    }
+    return null;
+  }
+
+  ChampMatch get finalMatch => at(rounds - 1, 0)!;
+
+  /// The match a player is in (or waiting for), if any.
+  ChampMatch? matchOf(String id) {
+    for (final m in matches) {
+      if (m.state != 'done' && m.has(id)) return m;
+    }
+    return null;
+  }
+}
+
+/// First-round pairs that get a bye, spread out: bit-reversed order, so with
+/// 2 byes in an 8-player bracket they land in different halves.
+List<int> byeOrder(int pairs) {
+  final bits = (log(pairs) / ln2).round();
+  int rev(int x) {
+    var r = 0;
+    for (var i = 0; i < bits; i++) {
+      r = (r << 1) | ((x >> i) & 1);
+    }
+    return r;
+  }
+
+  return [for (var i = 0; i < pairs; i++) rev(i)];
+}
+
 class GameError implements Exception {
   final String message;
   final int status;
@@ -255,6 +341,8 @@ class Room {
   double? tPauseSince; // set between rounds
 
   Tour? tour; // set while the room's game is a tournament
+  Champ? champ; // set while the room's game is a championship
+  bool isMatch = false; // a championship match, not a real room
 
   Room(this.code, this.n, this.word, this.maxPlayers, Player first)
     : host = first.id,
@@ -282,6 +370,7 @@ class Room {
 /// Highest "max players" the room's game allows. For a tournament, the
 /// smallest of the queued games' limits.
 int roomLimit(Room room) {
+  if (room.champ != null) return champMaxPlayers;
   final t = room.tour;
   if (t == null) return maxPlayersFor(room.game);
   return t.queue.fold(maxPlayersLimit, (m, e) => min(m, maxPlayersFor(e.game)));
@@ -607,6 +696,10 @@ class BingoEngine {
   /// Time-based rules; run on every request since there's no timer thread.
   void _tick(Room room) {
     _startIfDue(room);
+    if (room.champ?.running == true) {
+      if (room.phase == 'playing') _champTick(room);
+      return;
+    }
     _forfeitIfDisconnected(room);
     if (room.game == 'tictactoe') {
       _tttNextRoundIfDue(room);
@@ -715,7 +808,9 @@ class BingoEngine {
   }
 
   Json? _tttView(Room room) {
-    if (room.game != 'tictactoe') return null;
+    if (room.game != 'tictactoe' && room.champ?.game != 'tictactoe') {
+      return null;
+    }
     final started =
         (room.phase == 'playing' || room.phase == 'over') && room.tRound > 0;
     return {
@@ -739,11 +834,15 @@ class BingoEngine {
     final phase = room.phase == 'starting' && !me.handlesBack
         ? room.startFrom
         : room.phase;
-    final playing = room.phase == 'playing' || room.phase == 'over';
+    final champ = room.champ?.running == true;
+    final playing = (room.phase == 'playing' || room.phase == 'over') && !champ;
     final called = playing ? room.calledSet : <int>{};
     final n = room.n;
     final src = playing ? room.order : room.players;
-    final turning = room.phase == 'playing' && room.tPauseSince == null;
+    final turning =
+        room.phase == 'playing' &&
+        room.tPauseSince == null &&
+        room.order.isNotEmpty;
     return {
       'code': room.code,
       'game': room.game,
@@ -798,6 +897,8 @@ class BingoEngine {
       ],
       'ttt': _tttView(room),
       'tour': _tourView(room),
+      'champ': _champView(room, me),
+      ..._champGameViews(room, me),
     };
   }
 
@@ -933,8 +1034,23 @@ class BingoEngine {
     final game = cleanGame(d['game']);
     if (game == tournamentId) {
       room.tour ??= Tour();
+      room.champ = null;
       room.game = game;
       room.maxPlayers = min(room.maxPref, roomLimit(room));
+      return;
+    }
+    if (game == championshipId) {
+      final k = room.activePlayers.length;
+      if (k > champMaxPlayers) {
+        throw GameError(
+          'A championship is for up to $champMaxPlayers players. '
+          'There are $k in the room.',
+        );
+      }
+      room.champ ??= Champ();
+      room.tour = null;
+      room.game = game;
+      room.maxPlayers = min(room.maxPref, champMaxPlayers);
       return;
     }
     final limit = maxPlayersFor(game), k = room.activePlayers.length;
@@ -949,8 +1065,27 @@ class BingoEngine {
       room.turnTime = defaultTurnTimeFor(game);
     }
     room.tour = null;
+    room.champ = null;
     room.game = game;
     room.maxPlayers = min(room.maxPref, limit);
+  }
+
+  /// Host picks the game every championship match plays (lobby only).
+  void _champGame(Room room, Player p, Json d) {
+    _requireHost(room, p);
+    final c = room.champ;
+    if (c == null) throw GameError('Choose Championship first.');
+    if (room.phase != 'lobby') {
+      throw GameError('The game can only change in the lobby.');
+    }
+    final game = d['game'];
+    if (game is! String || !gameIds.contains(game)) {
+      throw GameError('Unknown game.');
+    }
+    if (room.turnTime == defaultTurnTimeFor(c.game)) {
+      room.turnTime = defaultTurnTimeFor(game);
+    }
+    c.game = game;
   }
 
   /// Host replaces the tournament's queue of games (lobby only).
@@ -1062,6 +1197,24 @@ class BingoEngine {
     if (players.length < minPlayers) {
       throw GameError('Need at least $minPlayers players.');
     }
+    final c = room.champ;
+    if (c != null) {
+      if (c.game == null) throw GameError("Choose the championship's game.");
+      if (players.length > champMaxPlayers) {
+        throw GameError(
+          'A championship is for up to $champMaxPlayers players.',
+        );
+      }
+      for (final q in players) {
+        if (q.build < champBuild) {
+          throw GameError(
+            '${q.name} needs to update the app to play Championship.',
+          );
+        }
+      }
+      _launch(room, p, 'champ', 'lobby');
+      return;
+    }
     final t = room.tour;
     if (t != null) {
       if (t.queue.isEmpty) throw GameError('Add a game first.');
@@ -1120,7 +1273,9 @@ class BingoEngine {
     for (final q in room.players) {
       q.back = true;
     }
-    if (room.startKind == 'next' && t != null) {
+    if (room.startKind == 'champ' && room.champ != null) {
+      _champBegin(room);
+    } else if (room.startKind == 'next' && t != null) {
       t.index += 1;
       _tourStartGame(room);
     } else if (room.startKind == 'tour' && t != null) {
@@ -1330,6 +1485,10 @@ class BingoEngine {
       room.host = remaining[0].id;
       room.addLog('${remaining[0].name} is now the host');
     }
+    if (room.champ?.running == true) {
+      if (room.phase == 'playing') _champLeave(room, p);
+      return false;
+    }
     if (room.phase == 'playing') {
       if (room.competing.length <= 1) {
         _finishGame(room);
@@ -1350,7 +1509,25 @@ class BingoEngine {
       p.back = true;
       return;
     }
+    final c = room.champ;
+    if (c != null && c.running && room.phase == 'playing') {
+      // Ending a championship early: everyone sees it stop (bracket as it
+      // was), then each player goes back to the room in their own time.
+      _requireHost(room, p);
+      room.addLog('${p.name} ended the championship');
+      room.phase = 'over';
+      c.ended = true;
+      c.watching.clear();
+      return;
+    }
     if (room.phase != 'over') throw GameError('The game is still running.');
+    if (c != null) {
+      c.matches = [];
+      c.rounds = 0;
+      c.done = false;
+      c.ended = false;
+      c.watching.clear();
+    }
     final t = room.tour;
     if (t != null && t.index >= 0) {
       if (!t.done) _requireHost(room, p); // ending a tournament early
@@ -1376,6 +1553,409 @@ class BingoEngine {
     room.phase = 'lobby';
     room.maxPlayers = min(room.maxPref, roomLimit(room));
     p.back = true;
+  }
+
+  // ------------------------------------------------------------ championship
+
+  Player? _byId(Room room, String? id) {
+    if (id == null) return null;
+    for (final q in room.players) {
+      if (q.id == id) return q;
+    }
+    return null;
+  }
+
+  /// Seed a knockout bracket: random order, byes for missing players spread
+  /// over the first round, a 3rd-place match from 4 players up.
+  void _champBegin(Room room) {
+    final c = room.champ!;
+    final players = List.of(room.activePlayers)..shuffle(_rng);
+    final k = players.length;
+    var size = 2;
+    while (size < k) {
+      size *= 2;
+    }
+    c
+      ..rounds = (log(size) / ln2).round()
+      ..done = false
+      ..matches = []
+      ..watching.clear();
+    var id = 0;
+    for (var r = 0; r < c.rounds; r++) {
+      for (var i = 0; i < size >> (r + 1); i++) {
+        c.matches.add(ChampMatch(id++, r, i));
+      }
+    }
+    if (k >= 4) c.matches.add(ChampMatch(id++, c.rounds - 1, 1, third: true));
+    final pairs = size ~/ 2;
+    final byes = byeOrder(pairs).take(size - k).toSet();
+    var next = 0;
+    for (var i = 0; i < pairs; i++) {
+      final m = c.at(0, i)!
+        ..aKnown = true
+        ..bKnown = true;
+      m.a = players[next++].id;
+      m.b = byes.contains(i) ? null : players[next++].id;
+    }
+    for (final q in room.players) {
+      q
+        ..board = null
+        ..rank = null
+        ..wins = 0;
+    }
+    room
+      ..phase = 'playing'
+      ..order = []
+      ..log = [];
+    room.addLog('Championship: ${players.map((q) => q.name).join(', ')}');
+    _champTick(room);
+  }
+
+  /// Move the championship along: play out matches, resolve tie-breaks, fill
+  /// the next round, start matches whose countdown ran out.
+  void _champTick(Room room) {
+    final c = room.champ!;
+    if (c.ended) return;
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final m in c.matches) {
+        if (m.state == 'done') continue;
+        final a = _byId(room, m.a), b = _byId(room, m.b);
+        final goneA = m.aKnown && (a == null || a.left);
+        final goneB = m.bKnown && (b == null || b.left);
+        if (m.live && (goneA || goneB)) {
+          // Someone left mid-match: the other player goes through.
+          _champDone(room, m, goneA ? m.b : m.a, 'left');
+          changed = true;
+          continue;
+        }
+        if (m.state == 'playing') {
+          final g = m.room!;
+          _tick(g);
+          if (g.phase == 'over') {
+            _champResult(room, m);
+            changed = true;
+          }
+          continue;
+        }
+        if (m.state == 'tiebreak') {
+          if (m.guesses.length == 2 || clock() >= m.tbUntil + turnGrace) {
+            _tieBreakResolve(room, m);
+            changed = true;
+          }
+          continue;
+        }
+        if (!m.aKnown || !m.bKnown) continue;
+        if (goneA || goneB) {
+          final bye = m.round == 0 && !m.third && (m.a == null || m.b == null);
+          _champDone(
+            room,
+            m,
+            goneA ? (goneB ? null : m.b) : m.a,
+            bye ? 'bye' : 'walkover',
+          );
+          changed = true;
+        } else if (m.state == 'waiting') {
+          m
+            ..state = 'ready'
+            ..startAt = clock() + champCountdown;
+          changed = true;
+        } else if (m.state == 'ready' &&
+            (clock() >= m.startAt ||
+                (m.go.contains(m.a) && m.go.contains(m.b)))) {
+          _champPlay(room, m, a!, b!);
+          changed = true;
+        }
+      }
+    }
+    final f = c.finalMatch, t3 = c.third;
+    if (!c.done && f.state == 'done' && (t3 == null || t3.state == 'done')) {
+      c.done = true;
+      room.phase = 'over';
+      final w = _byId(room, f.winner);
+      room.addLog(
+        w == null ? 'Championship over' : '${w.name} is the champion!',
+      );
+      room.touch();
+    }
+  }
+
+  void _champPlay(Room room, ChampMatch m, Player a, Player b) {
+    final g = Room('${room.code}:${m.id}', room.n, room.word, 2, a)
+      ..players = [a, b]
+      ..host = room.host
+      ..game = room.champ!.game
+      ..turnTime = room.turnTime
+      ..tSize = room.tSize
+      ..tWin = room.tWin
+      ..tRounds = room.tRounds
+      ..isMatch = true;
+    _startGame(g, [a, b]);
+    m
+      ..room = g
+      ..state = 'playing';
+    room.touch();
+  }
+
+  /// A match's game just ended: a winner, or a tie-break if level.
+  void _champResult(Room room, ChampMatch m) {
+    final a = _byId(room, m.a)!, b = _byId(room, m.b)!;
+    if (m.room!.game == 'tictactoe') m.score = '${a.wins}–${b.wins}';
+    if (a.rank == b.rank) {
+      room.addLog('${a.name} and ${b.name} are level - tie-break!');
+      _tieBreakStart(m);
+    } else {
+      final w = (a.rank ?? 99) < (b.rank ?? 99) ? a : b;
+      _champDone(room, m, w.id, '');
+    }
+  }
+
+  void _tieBreakStart(ChampMatch m) {
+    m
+      ..state = 'tiebreak'
+      ..tbRound += 1
+      ..secret = 1 + _rng.nextInt(guessMax)
+      ..tbUntil = clock() + guessTime;
+    m.guesses.clear();
+  }
+
+  /// Closest guess wins; level (or nobody guessed) means another round.
+  /// If only one player guessed in time, they win.
+  void _tieBreakResolve(Room room, ChampMatch m) {
+    final ga = m.guesses[m.a], gb = m.guesses[m.b];
+    m.tbLast = {'secret': m.secret, 'guesses': Map<String, int>.of(m.guesses)};
+    String? w;
+    if (ga != null && gb != null) {
+      final da = (ga - m.secret).abs(), db = (gb - m.secret).abs();
+      if (da != db) w = da < db ? m.a : m.b;
+    } else if (ga != null) {
+      w = m.a;
+    } else if (gb != null) {
+      w = m.b;
+    }
+    if (w == null) {
+      _tieBreakStart(m);
+    } else {
+      _champDone(room, m, w, 'tiebreak');
+    }
+  }
+
+  void _champDone(Room room, ChampMatch m, String? winner, String how) {
+    final c = room.champ!;
+    m
+      ..state = 'done'
+      ..how = how
+      ..winner = winner
+      ..loser = winner == null ? null : (winner == m.a ? m.b : m.a);
+    final w = _byId(room, winner), l = _byId(room, m.loser);
+    if (how == '' || how == 'tiebreak' || how == 'left') {
+      if (w != null && l != null) {
+        room.addLog(
+          '${w.name} beat ${l.name}'
+          '${m.score.isEmpty ? '' : ' ${m.score}'}'
+          '${how == 'tiebreak' ? ' on the tie-break' : ''}'
+          '${how == 'left' ? ' (${l.name} left)' : ''}',
+        );
+      }
+    }
+    if (m.third) return;
+    final next = c.at(m.round + 1, m.slot ~/ 2);
+    if (next != null) {
+      if (m.slot.isEven) {
+        next
+          ..a = winner
+          ..aKnown = true;
+      } else {
+        next
+          ..b = winner
+          ..bKnown = true;
+      }
+    }
+    final t3 = c.third;
+    if (t3 != null && m.round == c.rounds - 2) {
+      if (m.slot.isEven) {
+        t3
+          ..a = m.loser
+          ..aKnown = true;
+      } else {
+        t3
+          ..b = m.loser
+          ..bKnown = true;
+      }
+    }
+  }
+
+  /// A player left. If they had won their way into a match that hasn't
+  /// started, the player they beat takes their place.
+  void _champLeave(Room room, Player p) {
+    final c = room.champ!;
+    c.watching.remove(p.id);
+    final m = c.matchOf(p.id);
+    if (m != null &&
+        !m.third &&
+        m.round > 0 &&
+        (m.state == 'waiting' || m.state == 'ready')) {
+      final side = m.aKnown && m.a == p.id ? 0 : 1;
+      final f = c.at(m.round - 1, m.slot * 2 + side);
+      final up = _byId(room, f?.loser);
+      final busy = up == null ? null : c.matchOf(up.id);
+      if (f != null &&
+          f.winner == p.id &&
+          up != null &&
+          !up.left &&
+          (busy == null || (busy.third && !busy.live))) {
+        f
+          ..winner = up.id
+          ..loser = p.id;
+        if (side == 0) {
+          m.a = up.id;
+        } else {
+          m.b = up.id;
+        }
+        m.state = 'waiting';
+        if (busy != null) {
+          // They were heading for the 3rd-place match: that slot is empty now.
+          if (busy.a == up.id) busy.a = null;
+          if (busy.b == up.id) busy.b = null;
+          busy.state = 'waiting';
+        }
+        room.addLog('${up.name} takes ${p.name}\'s place');
+      }
+    }
+    _champTick(room);
+  }
+
+  /// The match room a move or buzz goes to.
+  Room _champRoomFor(Room room, Player p, bool buzz) {
+    final c = room.champ!;
+    final m = c.matchOf(p.id);
+    if (m != null && m.state == 'playing') return m.room!;
+    if (buzz) {
+      final w = c.watching[p.id];
+      if (w != null) {
+        final wm = c.matches[w.$1];
+        if (wm.state == 'playing') return wm.room!;
+      }
+    }
+    throw GameError("You're not in a match right now.");
+  }
+
+  /// Tie-break guess (1-1000).
+  void _guess(Room room, Player p, Json d) {
+    final c = room.champ;
+    final m = c?.matchOf(p.id);
+    if (m == null || m.state != 'tiebreak' || room.phase != 'playing') {
+      throw GameError('There is no tie-break right now.');
+    }
+    final g = _pyInt(d['guess']);
+    if (g == null || g < 1 || g > guessMax) {
+      throw GameError('Guess a number from 1 to $guessMax.');
+    }
+    if (m.guesses.containsKey(p.id)) throw GameError('You already guessed.');
+    m.guesses[p.id] = g;
+    _champTick(room);
+  }
+
+  /// Start now: the match begins as soon as both its players tapped it.
+  void _go(Room room, Player p, Json d) {
+    final m = room.champ?.matchOf(p.id);
+    if (m == null || m.state != 'ready' || room.phase != 'playing') {
+      throw GameError('Your match isn\'t about to start.');
+    }
+    m.go.add(p.id);
+    _champTick(room);
+  }
+
+  /// Spectate a match (null to stop). [side] picks whose bingo board to show.
+  void _watch(Room room, Player p, Json d) {
+    final c = room.champ;
+    if (c == null || !c.running || room.phase != 'playing') {
+      throw GameError('No championship running.');
+    }
+    if (d['match'] == null) {
+      c.watching.remove(p.id);
+      return;
+    }
+    final id = _pyInt(d['match']);
+    if (id == null || id < 0 || id >= c.matches.length) {
+      throw GameError('No such match.');
+    }
+    final m = c.matches[id];
+    if (m.has(p.id)) throw GameError('That\'s your own match.');
+    if (!m.live) throw GameError('That match isn\'t being played.');
+    final side = d['side'] is String ? d['side'] as String : null;
+    c.watching[p.id] = (id, side == m.b ? m.b : m.a);
+  }
+
+  Json? _champView(Room room, Player me) {
+    final c = room.champ;
+    if (c == null) return null;
+    Json tb(ChampMatch m) => {
+      'round': m.tbRound,
+      'left': (max(0.0, m.tbUntil - clock()) * 10).round() / 10,
+      'guessed': [
+        for (final id in [m.a, m.b])
+          if (m.guesses.containsKey(id)) id,
+      ],
+      'mine': m.guesses[me.id],
+      'last': m.tbLast,
+    };
+    final mine = c.matchOf(me.id);
+    final w = c.watching[me.id];
+    return {
+      'game': c.game,
+      'rounds': c.rounds,
+      'done': c.done,
+      'ended': c.ended,
+      'mine': mine?.id,
+      'watching': w?.$1,
+      'watch_side': w?.$2,
+      'matches': [
+        for (final m in c.matches)
+          {
+            'id': m.id,
+            'round': m.round,
+            'slot': m.slot,
+            'third': m.third,
+            'a': m.a,
+            'b': m.b,
+            'a_known': m.aKnown,
+            'b_known': m.bKnown,
+            'state': m.state,
+            'winner': m.winner,
+            'loser': m.loser,
+            'how': m.how,
+            'score': m.score,
+            'start_left': m.state == 'ready'
+                ? (max(0.0, m.startAt - clock()) * 10).round() / 10
+                : null,
+            'go': m.state == 'ready' ? m.go.toList() : <String>[],
+            'tb': m.state == 'tiebreak' || m.tbLast != null ? tb(m) : null,
+          },
+      ],
+    };
+  }
+
+  /// The game views a championship player needs: their own match, and the
+  /// match they're watching (seen from one of its players).
+  Json _champGameViews(Room room, Player me) {
+    final c = room.champ;
+    if (c == null || !c.running || room.phase != 'playing') return const {};
+    final out = <String, dynamic>{};
+    final mine = c.matchOf(me.id);
+    if (mine != null && mine.state == 'playing') {
+      out['match'] = _view(mine.room!, me);
+    }
+    final w = c.watching[me.id];
+    if (w != null) {
+      final m = c.matches[w.$1];
+      final side = _byId(room, w.$2);
+      if (m.room != null && side != null && m.state != 'done') {
+        out['watch'] = {..._view(m.room!, side), 'spectating': true};
+      }
+    }
+    return out;
   }
 
   /// After anything that can change the phase: score tournament games and
@@ -1432,6 +2012,10 @@ class BingoEngine {
       '/api/tour' => _tourQueue,
       '/api/next' => _tourNext,
       '/api/ready' => _ready,
+      '/api/champ' => _champGame,
+      '/api/guess' => _guess,
+      '/api/go' => _go,
+      '/api/watch' => _watch,
       _ => null,
     };
     if (action == null) throw GameError('Unknown endpoint.', 404);
@@ -1445,6 +2029,15 @@ class BingoEngine {
     _purgeWaiting(room);
     _tick(room);
     _afterUpdate(room);
+    // In a championship, moves and buzzes go to a match's own room.
+    if (room.champ?.running == true &&
+        room.phase == 'playing' &&
+        (path == '/api/call' || path == '/api/place' || path == '/api/buzz')) {
+      action(_champRoomFor(room, p, path == '/api/buzz'), p, d);
+      _champTick(room);
+      room.touch();
+      return _view(room, p);
+    }
     if (action(room, p, d) == true) return {'gone': true};
     _afterUpdate(room);
     room.touch();

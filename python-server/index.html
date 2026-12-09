@@ -192,6 +192,32 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
 .torow .gain:empty{display:none}
 .torow .tot{font-weight:800;font-size:17px;min-width:56px;text-align:right}
 .tolist.static .torow{position:static}
+/* championship */
+.bwrap{overflow-x:auto;margin:0 -4px;padding:8px 4px 4px}
+.bracket{position:relative}
+.bracket svg.lines{position:absolute;inset:0;pointer-events:none}
+.bracket .rlabel{position:absolute;top:0;text-align:center;color:var(--muted);font-size:11.5px;font-weight:700}
+.mbox{position:absolute;box-sizing:border-box;background:var(--panel2);border:1px solid var(--edge);border-radius:10px;
+  padding:5px 8px 5px 9px;display:flex;flex-direction:column;justify-content:space-around;font:inherit;color:var(--ink);text-align:left}
+.mbox.mine{border:1.6px solid var(--accent)}
+.mbox.live{border:1.6px solid var(--hit);cursor:pointer}
+.mbox .pn{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mbox .pn.won{color:var(--accent);font-weight:800}
+.mbox .pn.lost{color:var(--muted);text-decoration:line-through}
+.mbox .pn.tbd{color:var(--muted);font-style:italic}
+.mbox .pn.me{font-weight:800}
+.mbox .mtag{position:absolute;right:8px;top:-8px;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;
+  background:var(--panel);color:var(--muted);border:1px solid var(--edge)}
+.mbox.live .mtag{background:var(--hit);color:#fff;border-color:var(--hit)}
+.strip{display:flex;align-items:center;gap:8px;background:var(--panel2);border-radius:10px;padding:6px 6px 6px 12px;margin:6px 0 4px}
+.strip .st{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip button{border:0;background:none;color:var(--accent);font:inherit;font-weight:700;cursor:pointer;padding:4px 8px}
+.cstat{text-align:center}
+.cstat .big{font-size:20px;font-weight:900;margin:2px 0}
+.cstat .pod{display:flex;justify-content:center;gap:8px;align-items:baseline;margin:3px 0}
+.cstat .pod b{font-size:16px}
+.cstat .pod.first b{font-size:22px;color:var(--accent)}
+.tbin{font-size:28px;font-weight:800;text-align:center}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;color:#111;
   padding:10px 16px;border-radius:10px;font-weight:600;z-index:20;max-width:90vw;text-align:center}
 </style>
@@ -204,6 +230,9 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
       <div id="conn" class="conn" title="connection"></div>
       <button id="trophyBtn" class="leavetop hidden" title="Leaderboard" aria-label="Leaderboard" style="color:var(--accent)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="bracketBtn" class="leavetop hidden" title="Bracket" aria-label="Bracket" style="color:var(--accent)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v4H3M3 15h5v4H3M8 7h3v10H8M11 12h4M15 9h6v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>
       </button>
       <button id="bellBtn" class="leavetop bell hidden" title="Join requests" aria-label="Join requests">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>
@@ -261,6 +290,11 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     </div>
     <div class="card">
       <h2>Settings</h2>
+      <button class="gamepick hidden" id="champPick" type="button" style="margin-bottom:10px">
+        <span class="gicon" id="cpIcon" style="flex-basis:40px;width:40px;height:40px">?</span>
+        <span class="gtxt"><b id="cpName">Game for the matches</b><span class="muted small" id="cpSub"></span></span>
+        <span class="chev" id="cpChev">›</span>
+      </button>
       <div id="lSettingsView"></div>
       <div id="lTour" class="hidden" style="margin-top:12px">
         <label>Games, in order</label>
@@ -320,8 +354,44 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     </div>
   </section>
 
+  <!-- CHAMPIONSHIP -->
+  <section id="champ" class="view hidden">
+    <div class="card cstat" id="cStatus"></div>
+    <div class="card hidden" id="cTb">
+      <h2>Tie-break</h2>
+      <p class="center" id="tbText" style="margin:0 0 12px"></p>
+      <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg" id="tbArc"/></svg><b id="tbNum">5</b></div>
+      <div id="tbForm" style="margin-top:12px">
+        <input id="tbIn" class="tbin" type="number" min="1" max="1000" inputmode="numeric" placeholder="1 – 1000">
+        <button class="btn" id="tbGo" type="button">Guess</button>
+      </div>
+      <p class="center" id="tbMine" style="font-weight:700"></p>
+      <p class="muted small center" id="tbOther"></p>
+      <p class="muted small center" id="tbLast"></p>
+    </div>
+    <div class="card">
+      <h2>Bracket</h2>
+      <div class="bwrap"><div class="bracket" id="cBracket"></div></div>
+    </div>
+    <div class="card hidden" id="cLiveCard">
+      <h2>Live matches</h2>
+      <ul id="cLive" class="plist"></ul>
+    </div>
+    <div class="card">
+      <h2>Log</h2>
+      <ul id="cLog" class="log"></ul>
+    </div>
+    <div class="bar" id="cBar">
+      <button class="btn" id="cBack">Back to room</button>
+      <button class="btn ghost" id="cEnd" style="margin-top:0">End championship</button>
+    </div>
+  </section>
+
   <!-- GAME -->
   <section id="game" class="view hidden">
+    <div class="strip hidden" id="gStrip"><span class="st" id="gStripText"></span>
+      <button id="gSwap" class="hidden" type="button" title="Show the other player's board">Other board</button>
+      <button id="gStop" class="hidden" type="button">Stop</button></div>
     <div class="gamehead">
       <span class="muted small">Room <b id="gCode"></b></span>
       <span class="muted small" id="gCalled"></span>
@@ -378,6 +448,15 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
     <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg" id="sdArc"/></svg><b id="sdNum">3</b></div>
     <p id="sdSub" class="muted small" style="margin:10px 0 0"></p>
     <button class="btn" id="sdGo">Go now</button>
+  </div>
+</div>
+
+<div id="brDlg" class="overlay hidden">
+  <div class="sheet">
+    <h2 style="color:var(--ink);text-transform:none;letter-spacing:0;font-size:20px;margin:0 0 10px">Bracket</h2>
+    <div class="bwrap"><div class="bracket" id="brBody"></div></div>
+    <p class="muted small" style="margin:8px 0 0">Tap a live match to watch it.</p>
+    <button class="btn ghost" id="brClose">Close</button>
   </div>
 </div>
 
@@ -728,19 +807,29 @@ function render(st){
   const frozen = !!lastOver && ((st.phase === 'lobby' && !st.back)
     || (st.phase === 'starting' && (!st.back || st.start_from === 'over')));
   const v = frozen ? lastOver : st;
-  if (v.phase === 'lobby' || v.phase === 'starting'){
+  champNews(prev, st);
+  champMode = !!(v.champ && v.champ.matches.length && (v.phase === 'playing' || v.phase === 'over'));
+  $('#gStrip').classList.add('hidden');
+  if (champMode){
+    $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden');
+    renderChamp(v, prev);
+  } else if (v.phase === 'lobby' || v.phase === 'starting'){
     show('lobby'); $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden');
     if (st.back){ boardKey = ''; selected = null; tKey = ''; tSel = null; overDismissed = false; lastOver = null; }
     renderLobby(v);
   } else {
     show('game');
+    G = v;
     renderGame(v, prev && prev.phase === v.phase ? prev : null);
   }
   renderStarting(st);
+  renderBracketBtn(st);
 }
 
 // The host started while not everyone was back: a short countdown.
 let lastOver = null, startEnd = 0, startRaf = 0;
+let G = null;            // the game state on screen (room's game, my match, or a watched one)
+let champMode = false;   // a championship is on screen
 function renderStarting(st){
   const on = !!st && st.phase === 'starting';
   $('#startDlg').classList.toggle('hidden', !on);
@@ -812,8 +901,11 @@ const GAMES = [
 ];
 // Not a game itself: a queue of games played one after another.
 const TOURNAMENT = {id: 'tournament', name: 'Tournament', max: 30, blurb: 'Queue up several games. Points for every place add up.'};
-const gameInfo = id => id === TOURNAMENT.id ? TOURNAMENT : GAMES.find(x => x.id === id);
-const gamePlayers = g => g.id === 'tournament' ? 'Several games' : g.max === 2 ? '2 players' : `2–${g.max} players`;
+// Not a game itself: a knockout of 1v1 matches in one chosen game.
+const CHAMPIONSHIP = {id: 'championship', name: 'Championship', max: 8, blurb: 'Knockout 1v1 matches in one game. Last one standing wins.'};
+const gameInfo = id => id === TOURNAMENT.id ? TOURNAMENT : id === CHAMPIONSHIP.id ? CHAMPIONSHIP : GAMES.find(x => x.id === id);
+const gamePlayers = g => g.id === 'tournament' ? 'Several games' : g.id === 'championship' ? '2–8 players'
+  : g.max === 2 ? '2 players' : `2–${g.max} players`;
 const MARK = {
   X: '<svg viewBox="0 0 100 100" aria-label="X"><path d="M18 18L82 82M82 18L18 82" stroke="var(--accent)" stroke-width="13" stroke-linecap="round" fill="none"/></svg>',
   O: '<svg viewBox="0 0 100 100" aria-label="O"><circle cx="50" cy="50" r="34" stroke="var(--hit)" stroke-width="12" fill="none"/></svg>',
@@ -843,10 +935,15 @@ const BINGO_ICON = (() => {
        + `<line x1="22" y1="22" x2="78" y2="78" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg>`;
 })();
 const TROPHY_ICON = '<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M34 22h32v22a16 16 0 0 1-32 0zM34 28H22a12 12 0 0 0 14 16M66 28h12a12 12 0 0 1-14 16M50 60v12M38 80h24M42 72h16" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const gameIcon = id => id === 'bingo' ? BINGO_ICON : id === 'tictactoe' ? TTT_ICON : id === 'tournament' ? TROPHY_ICON : '?';
+const CHAMP_ICON = '<svg viewBox="0 0 100 100" aria-hidden="true">'
+  + '<path d="M20 24H42V40H20M20 60H42V76H20M42 32H64V68H42M64 50H80" fill="none" stroke="var(--muted)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>'
+  + '<path d="M20 24H42V40H20M42 32H64V50H80" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'
+  + '<circle cx="80" cy="50" r="6" fill="var(--accent)"/></svg>';
+const gameIcon = id => id === 'bingo' ? BINGO_ICON : id === 'tictactoe' ? TTT_ICON : id === 'tournament' ? TROPHY_ICON
+  : id === 'championship' ? CHAMP_ICON : '?';
 const tttDefaultWin = size => size === 3 ? 3 : 4;
 const cellName = (i, n) => String.fromCharCode(65 + i % n) + (Math.floor(i / n) + 1);
-let curGame = null;
+let curGame = null, curPlay = null;
 
 function renderLobby(st){
   const isHost = st.host === st.me;
@@ -861,14 +958,27 @@ function renderLobby(st){
     const url = `${location.protocol}//${location.host}/?room=${st.code}`;
     if (qrUrl !== url){ qrUrl = url; $('#lQr').innerHTML = qrSvg(url); }
   }
-  const g = gameInfo(st.game), bingo = st.game === 'bingo';
-  const ttt = st.game === 'tictactoe' ? st.ttt : null, unknown = !g && st.game != null;
+  const champ = st.game === 'championship' ? st.champ : null;
+  // The game whose settings show: the room's, or the championship's.
+  const play = champ ? champ.game : st.game;
+  const g = gameInfo(st.game), bingo = play === 'bingo';
+  const ttt = play === 'tictactoe' ? st.ttt : null, unknown = !g && st.game != null;
   const tour = st.game === 'tournament' ? st.tour : null;
   const limit = st.max_limit || 30;
-  curGame = st.game;
+  curGame = st.game; curPlay = play;
+  $('#champPick').classList.toggle('hidden', !champ);
+  if (champ){
+    const cg = gameInfo(champ.game);
+    $('#cpIcon').innerHTML = gameIcon(champ.game);
+    $('#cpName').textContent = cg ? `Every match: ${cg.name}` : 'Game for the matches';
+    $('#cpSub').textContent = cg ? 'Players go 1v1; winners go through.' : (isHost ? 'Tap to choose' : 'The host is choosing…');
+    $('#champPick').disabled = !isHost;
+    $('#cpChev').classList.toggle('hidden', !isHost);
+  }
   $('#gIcon').innerHTML = gameIcon(st.game);
   $('#gName').textContent = unknown ? 'Unknown game' : g ? g.name : (isHost ? 'Choose game' : 'No game yet');
   $('#gSub').textContent = unknown ? 'Reload the page to play this game'
+    : champ ? `Knockout · up to 8 players${isHost ? ' · tap to change' : ''}`
     : tour ? `${tour.queue.length} ${tour.queue.length === 1 ? 'game' : 'games'}${isHost ? ' · tap to change' : ''}`
     : g ? (isHost ? `Tap to change · ${gamePlayers(g)}` : g.blurb) : (isHost ? 'Tap to pick what to play' : 'The host is choosing…');
   $('#gamePick').disabled = !isHost;
@@ -908,11 +1018,12 @@ function renderLobby(st){
 
   const enough = st.players.length >= 2;
   $('#startBtn').classList.toggle('hidden', !isHost);
-  $('#startBtn').disabled = !enough || !st.game || (tour && !tour.queue.length) || st.phase === 'starting';
-  $('#startBtn').textContent = tour ? 'Start tournament' : 'Start game';
+  $('#startBtn').disabled = !enough || !st.game || (tour && !tour.queue.length) || (champ && !champ.game) || st.phase === 'starting';
+  $('#startBtn').textContent = tour ? 'Start tournament' : champ ? 'Start championship' : 'Start game';
   $('#startHint').textContent = isHost
     ? (!st.game ? 'Choose a game first.' : !enough ? 'Need at least 2 players.'
        : tour && !tour.queue.length ? 'Add a game first.' : tour ? 'The games are played in this order.'
+       : champ && !champ.game ? 'Choose the game for the matches.' : champ ? 'Players are drawn into a random bracket.'
        : ttt ? 'Who starts round 1 is random. Then you take turns.' : 'Turn order is shuffled when you start.')
     : (!st.game ? 'Waiting for the host to choose a game…' : 'Waiting for the host to start…');
 }
@@ -978,7 +1089,7 @@ function renderGame(st, prev){
   const n = st.n, me = st.players.find(p => p.id === st.me) || {letters:0};
   const called = new Set(st.called);
   const last = st.called[st.called.length - 1];
-  const myTurn = st.phase === 'playing' && st.turn === st.me;
+  const myTurn = st.phase === 'playing' && st.turn === st.me && !st.spectating;
   const turnP = st.players.find(p => p.id === st.turn);
 
   $('#gCode').textContent = st.code;
@@ -1032,8 +1143,8 @@ function renderGame(st, prev){
   $('#gPlayers').innerHTML = st.players.map(p => {
     const mini = [...st.word].map((ch, i) => i < p.letters ? `<b>${esc(ch)}</b>` : '·').join('');
     return `<li class="${p.id === st.turn ? 'turn' : ''}">
-      <span class="nm">${p.id === st.turn ? '\u25B6\uFE0E ' : ''}${esc(p.name)}${p.id === st.me ? ' <span class="muted">(you)</span>' : ''}</span>
-      ${st.phase === 'playing' && p.id === st.turn && p.id !== st.me
+      <span class="nm">${p.id === st.turn ? '\u25B6\uFE0E ' : ''}${esc(p.name)}${p.id === st.me && !st.spectating ? ' <span class="muted">(you)</span>' : ''}</span>
+      ${st.phase === 'playing' && p.id === st.turn && (p.id !== st.me || st.spectating)
         ? `<button class="buzz" data-buzz title="Teacher's coming! Buzz ${esc(p.name)}'s phone to hurry them up">👩‍🏫 Buzz</button>` : ''}
       <span class="mini">${mini}</span>
       ${p.rank ? `<span>${medal(p.rank)}</span>` : ''}
@@ -1043,7 +1154,7 @@ function renderGame(st, prev){
   $('#gLog').innerHTML = st.log.slice().reverse().map(l => `<li>${esc(l)}</li>`).join('');
 
   // results overlay
-  if (st.phase === 'over' && !overDismissed) showResults(st);
+  if (st.phase === 'over' && !overDismissed && !champMode) showResults(st);
   else if (st.phase === 'over') { $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
   else if (st.phase !== 'over'){ $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
 }
@@ -1061,7 +1172,7 @@ function tttResult(st){
 }
 function renderTtt(st, prev){
   const t = st.ttt, n = t.size, cells = t.cells || [];
-  const myTurn = st.phase === 'playing' && st.turn === st.me;
+  const myTurn = st.phase === 'playing' && st.turn === st.me && !st.spectating;
   const turnP = st.players.find(p => p.id === st.turn);
   const mark = id => id === t.x ? 'X' : 'O';
   const myMark = mark(st.me);
@@ -1071,7 +1182,7 @@ function renderTtt(st, prev){
   // scores: X first
   const ps = st.players.slice().sort((a, b) => mark(b.id).localeCompare(mark(a.id)));
   $('#tScores').innerHTML = ps.map(p => `<div class="tside${p.id === st.turn ? ' turn' : ''}">${MARK[mark(p.id)]}
-    <span class="nm">${esc(p.name)}${p.id === st.me ? ' <span class="muted">(you)</span>' : ''}</span><b>${p.score}</b></div>`).join('');
+    <span class="nm">${esc(p.name)}${p.id === st.me && !st.spectating ? ' <span class="muted">(you)</span>' : ''}</span><b>${p.score}</b></div>`).join('');
   $('#tDraws').classList.remove('hidden');
   $('#tDraws').textContent = `Round ${t.round} of ${t.rounds} · ${t.win} in a row`
     + (t.draws ? ` · ${t.draws} ${t.draws === 1 ? 'draw' : 'draws'}` : '');
@@ -1125,14 +1236,14 @@ function renderTtt(st, prev){
   pb.textContent = tSel == null ? 'Tap a cell' : `Place ${myMark} on ${cellName(tSel, n)}`;
 
   $('#gPlayers').innerHTML = st.players.map(p => `<li class="${p.id === st.turn ? 'turn' : ''}">
-      <span class="nm">${p.id === st.turn ? '\u25B6\uFE0E ' : ''}${esc(p.name)}${p.id === st.me ? ' <span class="muted">(you)</span>' : ''}</span>
-      ${st.phase === 'playing' && p.id === st.turn && p.id !== st.me
+      <span class="nm">${p.id === st.turn ? '\u25B6\uFE0E ' : ''}${esc(p.name)}${p.id === st.me && !st.spectating ? ' <span class="muted">(you)</span>' : ''}</span>
+      ${st.phase === 'playing' && p.id === st.turn && (p.id !== st.me || st.spectating)
         ? `<button class="buzz" data-buzz title="Teacher's coming! Buzz ${esc(p.name)}'s phone to hurry them up">👩‍🏫 Buzz</button>` : ''}
       ${p.rank ? `<span>${medal(p.rank)}</span>` : ''}
       ${p.left ? '<span class="tag off">left</span>' : (p.online ? '' : '<span class="tag off">offline</span>')}</li>`).join('');
   $('#gLog').innerHTML = st.log.slice().reverse().map(l => `<li>${esc(l)}</li>`).join('');
 
-  if (st.phase === 'over' && !overDismissed) showResults(st);
+  if (st.phase === 'over' && !overDismissed && !champMode) showResults(st);
   else if (st.phase === 'over') { $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
   else if (st.phase !== 'over'){ $('#over').classList.add('hidden'); $('#tourOver').classList.add('hidden'); }
 }
@@ -1156,7 +1267,7 @@ function showResults(st){
 
 function leaveLocal(){
   stopPolling(); session = null; store.set('bingo-session', null); cancelAnimationFrame(timer.raf);
-  renderRequests(null); renderTrophy(null); renderStarting(null); lastOver = null;
+  renderRequests(null); renderTrophy(null); renderStarting(null); renderBracketBtn(null); lastOver = null; G = null;
   $('#tourOver').classList.add('hidden'); $('#entryDlg').classList.add('hidden');
   S = null; boardKey = ''; selected = null; tKey = ''; tSel = null; setConn(''); setLogo(null);
   $('#over').classList.add('hidden'); $('#wait').classList.add('hidden'); show('home');
@@ -1249,23 +1360,24 @@ async function applySettings(){
   if (!S || S.host !== S.me || S.phase !== 'lobby') return;
   const wordOk = [...$('#lWord').value.replace(/\s/g, '')].length === +$('#lN').value;
   const body = curGame === 'tournament' ? {} : {turn_time:+$('#lTurn').value};
-  if (curGame === 'bingo' && wordOk){ body.n = +$('#lN').value; body.word = $('#lWord').value; }
-  if (curGame === 'tictactoe'){ body.size = +$('#lSize').value; body.win = +$('#lWin').value; body.rounds = +$('#lRounds').value; }
+  if (curPlay === 'bingo' && wordOk){ body.n = +$('#lN').value; body.word = $('#lWord').value; }
+  if (curPlay === 'tictactoe'){ body.size = +$('#lSize').value; body.win = +$('#lWin').value; body.rounds = +$('#lRounds').value; }
   if ((S.max_limit || 30) > 2) body.max = +$('#lMax').value;
   await act('/api/settings', body);
   // Show the server's values again (also undoes a rejected change).
-  if (curGame !== 'bingo' || wordOk) settingsDirty = false;
+  if (curPlay !== 'bingo' || wordOk) settingsDirty = false;
 }
 $('#startBtn').onclick = () => act('/api/start');
-let pickMode = 'game';   // 'game': the room's game | 'add': add to the tournament
+let pickMode = 'game';   // 'game': the room's game | 'add': add to the tournament | 'champ': championship's game
 function openPicker(mode){
   pickMode = mode;
-  $('#gameDlgTitle').textContent = mode === 'add' ? 'Add a game' : 'Choose a game';
+  $('#gameDlgTitle').textContent = mode === 'add' ? 'Add a game' : mode === 'champ' ? 'Game for the matches' : 'Choose a game';
   const k = S ? S.players.filter(p => !p.left).length : 0;
-  const list = mode === 'add' ? GAMES : [TOURNAMENT, ...GAMES];
+  const list = mode === 'game' ? [TOURNAMENT, CHAMPIONSHIP, ...GAMES] : GAMES;
+  const cur = mode === 'champ' ? curPlay : curGame;
   $('#gameList').innerHTML = list.map(g => {
-    const tooMany = k > g.max;
-    return `<button class="gtile${g.id === curGame ? ' sel' : ''}" data-game="${g.id}" ${tooMany ? 'disabled style="opacity:.4;cursor:default"' : ''}
+    const tooMany = mode !== 'champ' && k > g.max;
+    return `<button class="gtile${g.id === cur ? ' sel' : ''}" data-game="${g.id}" ${tooMany ? 'disabled style="opacity:.4;cursor:default"' : ''}
       title="${esc(tooMany ? 'Too many players in the room for ' + g.name : g.blurb)}">
       <span class="gicon">${gameIcon(g.id)}</span>
       <span class="gt"><b>${esc(g.name)}</b><span${tooMany ? ' style="color:var(--hit)"' : ''}>${esc(tooMany ? 'Too many players for this game' : g.blurb)}</span></span>
@@ -1285,8 +1397,240 @@ $('#gameList').onclick = async e => {
     if (game === 'bingo') Object.assign(entry, {n: 5, word: 'BINGO'});
     if (game === 'tictactoe') Object.assign(entry, {size: 3, win: 3, rounds: 2});
     await setQueue([...tq, entry]);
+  } else if (pickMode === 'champ'){
+    if (b.dataset.game !== curPlay) await act('/api/champ', {game: b.dataset.game});
   } else if (b.dataset.game !== curGame) await act('/api/game', {game: b.dataset.game});
 };
+$('#champPick').onclick = () => openPicker('champ');
+
+// ---------- championship
+const nameOf = (st, id) => (st.players.find(p => p.id === id) || {name: '—'}).name;
+const cMatch = (c, round, slot) => c.matches.find(m => !m.third && m.round === round && m.slot === slot);
+const cHas = (m, id) => (m.a_known && m.a === id) || (m.b_known && m.b === id);
+const cOpp = (m, id) => m.a === id ? m.b : m.b === id ? m.a : null;
+function roundName(c, m){
+  if (m.third) return '3rd place';
+  const k = c.rounds - 1 - m.round;
+  return k === 0 ? 'Final' : k === 1 ? 'Semi-final' : k === 2 ? 'Quarter-final' : `Round ${m.round + 1}`;
+}
+function lastDoneOf(c, id){
+  let best = null;
+  for (const m of c.matches) if (m.state === 'done' && cHas(m, id) && m.how !== 'bye'
+    && (!best || m.round > best.round || m.third)) best = m;
+  return best;
+}
+
+function renderBracketBtn(st){
+  const on = !!(st && st.status !== 'waiting' && st.champ && st.champ.matches.length);
+  $('#bracketBtn').classList.toggle('hidden', !on);
+  if (!on) $('#brDlg').classList.add('hidden');
+  else if (!$('#brDlg').classList.contains('hidden')) drawBracket($('#brBody'), st);
+}
+$('#bracketBtn').onclick = () => { drawBracket($('#brBody'), S); $('#brDlg').classList.remove('hidden'); };
+$('#brClose').onclick = () => $('#brDlg').classList.add('hidden');
+
+// Rounds as columns, lines joining each pair of matches into the next.
+function drawBracket(el, st){
+  const c = st.champ, R = c.rounds;
+  if (!R){ el.innerHTML = ''; return; }
+  const W = 150, H = 58, GX = 30, UNIT = 74, LH = 22;
+  const first = 1 << (R - 1), body = first * UNIT;
+  const cy = (r, i) => LH + (body / (first >> r)) * (i + .5);
+  const third = c.matches.find(m => m.third);
+  const thirdY = cy(R - 1, 0) + H + 34;
+  const height = Math.max(LH + body, third ? thirdY + H / 2 + 4 : 0);
+  const width = R * (W + GX) - GX;
+  let lines = '', html = '';
+  for (let r = 0; r < R; r++){
+    const m0 = cMatch(c, r, 0);
+    html += `<div class="rlabel" style="left:${r * (W + GX)}px;width:${W}px">${m0 ? roundName(c, m0) : ''}</div>`;
+  }
+  for (const m of c.matches){
+    if (m.third || m.round === 0) continue;
+    const x0 = (m.round - 1) * (W + GX) + W, xm = x0 + GX / 2, x1 = x0 + GX, y = cy(m.round, m.slot);
+    for (const k of [0, 1]){
+      const f = cMatch(c, m.round - 1, m.slot * 2 + k); if (!f) continue;
+      const lit = f.state === 'done' && f.winner;
+      lines += `<path d="M${x0} ${cy(f.round, f.slot)}H${xm}V${y}H${x1}" stroke="${lit ? 'var(--accent)' : 'var(--edge)'}" stroke-width="2" fill="none"/>`;
+    }
+  }
+  for (const m of c.matches){
+    const x = m.round * (W + GX), y = m.third ? thirdY : cy(m.round, m.slot);
+    if (m.third) html += `<div class="rlabel" style="left:${x}px;width:${W}px;top:${y - H / 2 - 18}px">3rd place</div>`;
+    const row = (id, known) => {
+      const done = m.state === 'done', won = done && id && id === m.winner, lost = done && id && id === m.loser;
+      const text = !known ? 'TBD' : id == null ? (m.round === 0 && !m.third ? 'Bye' : '—') : nameOf(st, id);
+      const cls = ['pn', !known || id == null ? 'tbd' : '', won ? 'won' : '', lost ? 'lost' : '', id && id === st.me ? 'me' : ''].join(' ');
+      return `<div class="${cls}">${esc(text)}${won ? ' ✓' : ''}</div>`;
+    };
+    const live = m.state === 'playing' || m.state === 'tiebreak';
+    const tag = m.state === 'playing' ? 'LIVE' : m.state === 'tiebreak' ? 'TIE-BREAK' : m.state === 'ready' ? 'STARTING'
+      : m.state === 'done' && (m.how === 'left' || m.how === 'walkover') ? 'WALKOVER'
+      : m.state === 'done' && m.score ? m.score : '';
+    const mine = cHas(m, st.me), watchable = live && !mine;
+    html += `<${watchable ? 'button' : 'div'} class="mbox${mine ? ' mine' : ''}${live ? ' live' : ''}" ${watchable ? `data-watch="${m.id}" title="Watch this match"` : ''}
+      style="left:${x}px;top:${y - H / 2}px;width:${W}px;height:${H}px">${row(m.a, m.a_known)}${row(m.b, m.b_known)}
+      ${tag ? `<span class="mtag">${esc(tag)}</span>` : ''}</${watchable ? 'button' : 'div'}>`;
+  }
+  el.style.width = width + 'px'; el.style.height = height + 'px';
+  el.innerHTML = `<svg class="lines" width="${width}" height="${height}">${lines}</svg>${html}`;
+}
+async function watchMatch(id){ $('#brDlg').classList.add('hidden'); await act('/api/watch', {match: id}); }
+['#cBracket', '#brBody', '#cLive'].forEach(sel => $(sel).addEventListener('click', e => {
+  const b = e.target.closest('[data-watch]'); if (b) watchMatch(+b.dataset.watch);
+}));
+
+function renderChamp(st, prev){
+  const c = st.champ, mine = c.matches.find(m => m.id === c.mine);
+  if (st.phase === 'playing' && st.match && mine){
+    show('game'); G = {...st.match, code: st.code};
+    $('#gStrip').classList.remove('hidden');
+    $('#gStripText').textContent = `${roundName(c, mine)} · vs ${nameOf(st, cOpp(mine, st.me))}`;
+    $('#gSwap').classList.add('hidden'); $('#gStop').classList.add('hidden');
+    renderGame(G, prev && prev.match ? {...prev.match, code: st.code} : null);
+    return;
+  }
+  const wm = c.watching != null ? c.matches.find(m => m.id === c.watching) : null;
+  if (st.phase === 'playing' && st.watch && wm && !(mine && mine.state === 'tiebreak')){
+    show('game'); G = {...st.watch, code: st.code};
+    const names = `${nameOf(st, wm.a)} vs ${nameOf(st, wm.b)}`;
+    const bingo = st.watch.game === 'bingo';
+    $('#gStrip').classList.remove('hidden');
+    $('#gStripText').textContent = bingo ? `Watching ${names} · ${nameOf(st, c.watch_side)}'s board` : `Watching ${names} · ${roundName(c, wm)}`;
+    $('#gSwap').classList.toggle('hidden', !bingo);
+    $('#gSwap').onclick = () => act('/api/watch', {match: wm.id, side: c.watch_side === wm.a ? wm.b : wm.a});
+    $('#gStop').classList.remove('hidden');
+    renderGame(G, prev && prev.watch ? {...prev.watch, code: st.code} : null);
+    return;
+  }
+  show('champ'); G = null;
+  renderTieBreak(st, mine && mine.state === 'tiebreak' ? mine : null);
+  renderChampStatus(st, mine);
+  drawBracket($('#cBracket'), st);
+  const live = c.matches.filter(m => (m.state === 'playing' || m.state === 'tiebreak') && !cHas(m, st.me));
+  $('#cLiveCard').classList.toggle('hidden', !live.length);
+  $('#cLive').innerHTML = live.map(m => `<li><span class="nm">${esc(nameOf(st, m.a))} vs ${esc(nameOf(st, m.b))} · ${roundName(c, m)}</span>
+    ${m.state === 'tiebreak' ? '<span class="tag">tie-break</span>' : ''}
+    <button class="sbtn yes" data-watch="${m.id}">Watch</button></li>`).join('');
+  $('#cLog').innerHTML = st.log.slice(-6).reverse().map(l => `<li>${esc(l)}</li>`).join('');
+  const isHost = st.host === st.me;
+  const finished = c.done || c.ended;
+  $('#cBack').classList.toggle('hidden', !finished);
+  $('#cEnd').classList.toggle('hidden', finished || !isHost);
+  $('#cBar').classList.toggle('hidden', !finished && !isHost);
+}
+$('#gStop').onclick = () => act('/api/watch', {match: null});
+$('#cBack').onclick = () => act('/api/restart');
+$('#cEnd').onclick = () => { if (confirm('End the championship for everyone?')) act('/api/restart'); };
+
+function renderChampStatus(st, mine){
+  const c = st.champ, el = $('#cStatus');
+  if (c.ended){
+    el.innerHTML = `<div class="big">Championship ended</div>
+      <p class="muted small" style="margin:4px 0 0">The host ended the championship. The bracket shows where it stopped.</p>`;
+    return;
+  }
+  if (c.done){
+    const f = cMatch(c, c.rounds - 1, 0), t3 = c.matches.find(m => m.third);
+    const champ = f && f.winner;
+    const pod = (label, id, first) => id ? `<div class="pod${first ? ' first' : ''}"><span class="muted small">${label}</span><b>${esc(nameOf(st, id))}</b></div>` : '';
+    el.innerHTML = `<div style="width:56px;height:56px;margin:0 auto">${TROPHY_ICON}</div>
+      <div class="big">${!champ ? 'Championship over' : champ === st.me ? 'You are the champion!' : esc(nameOf(st, champ)) + ' is the champion!'}</div>
+      ${pod('Champion', champ, true)}${pod('Runner-up', f && f.loser)}${pod('3rd place', t3 && t3.winner)}`;
+    return;
+  }
+  const last = lastDoneOf(c, st.me);
+  let lastLine = '';
+  if (last){
+    const other = nameOf(st, cOpp(last, st.me)), sc = last.score ? ' ' + last.score : '';
+    const tb = last.how === 'tiebreak' ? ' on the tie-break' : '';
+    lastLine = last.winner === st.me
+      ? (last.how === 'left' || last.how === 'walkover' ? `${other} is out - you go through.` : `You beat ${other}${sc}${tb}.`)
+      : `${other} beat you${sc}${tb}.`;
+  }
+  if (!mine){
+    el.innerHTML = `<div class="big">You're out</div><p class="muted small" style="margin:4px 0 0">${esc((lastLine + ' Watch the other matches below.').trim())}</p>`;
+    return;
+  }
+  if (mine.state === 'tiebreak'){ el.innerHTML = `<div class="muted small">Your ${mine.third ? '3rd-place match' : roundName(c, mine).toLowerCase()}</div><div class="big">vs ${esc(nameOf(st, cOpp(mine, st.me)))}</div>`; return; }
+  const known = mine.a_known && mine.b_known;
+  let opp;
+  if (known) opp = `vs ${nameOf(st, cOpp(mine, st.me))}`;
+  else {
+    const side = mine.a_known && mine.a === st.me ? 1 : 0;
+    const from = mine.third ? cMatch(c, c.rounds - 2, side) : cMatch(c, mine.round - 1, mine.slot * 2 + side);
+    opp = from ? `vs the ${mine.third ? 'loser' : 'winner'} of ${nameOf(st, from.a)} and ${nameOf(st, from.b)}` : 'Opponent to be decided';
+  }
+  const ready = mine.state === 'ready' && mine.start_left != null;
+  el.innerHTML = `<div class="muted small">Your ${mine.third ? '3rd-place match' : roundName(c, mine).toLowerCase()}</div>
+    <div class="big">${esc(opp)}</div>
+    ${ready ? `<div style="margin-top:12px;font-size:18px;font-weight:800;color:var(--accent)">Match starting in <span id="crNum"></span>s</div>
+      ${(mine.go || []).includes(st.me) ? '<p class="muted small" style="margin:10px 0 0">Waiting for opponent to join…</p>'
+        : '<button class="btn" id="cGo" type="button" style="margin-top:10px">Start now</button>'}`
+      : known ? '' : '<p class="muted small" style="margin:6px 0 0">Watch a live match while you wait.</p>'}
+    ${lastLine ? `<p class="muted small" style="margin:8px 0 0">${esc(lastLine)}</p>` : ''}`;
+  if (ready){
+    ringCountdown('cr', mine.start_left, 15);
+    const go = $('#cGo'); if (go) go.onclick = () => { go.disabled = true; act('/api/go'); };
+  }
+}
+
+// A ring that counts down smoothly between polls (ids: <prefix>Arc, <prefix>Num).
+const rings = {};
+function ringCountdown(prefix, left, total){
+  const r = rings[prefix] || (rings[prefix] = {end: 0, raf: 0});
+  const end = performance.now() + left * 1000;
+  if (Math.abs(end - r.end) > 700) r.end = end;
+  cancelAnimationFrame(r.raf);
+  const draw = () => {
+    const arc = $('#' + prefix + 'Arc'), num = $('#' + prefix + 'Num');
+    if (!num) return;
+    const ms = Math.max(0, r.end - performance.now());
+    num.textContent = Math.ceil(ms / 1000);
+    if (arc) arc.style.strokeDashoffset = 97.4 * (1 - Math.min(1, ms / (total * 1000)));
+    if (ms > 0) r.raf = requestAnimationFrame(draw);
+  };
+  draw();
+}
+
+function renderTieBreak(st, m){
+  $('#cTb').classList.toggle('hidden', !m);
+  if (!m) return;
+  const tb = m.tb || {}, other = cOpp(m, st.me), on = nameOf(st, other);
+  $('#tbText').textContent = `You and ${on} are level. There's a secret number from 1 to 1000: the closest guess wins.`;
+  ringCountdown('tb', tb.left || 0, 5);
+  const mineG = tb.mine;
+  $('#tbForm').classList.toggle('hidden', mineG != null);
+  $('#tbMine').textContent = mineG != null ? `Your guess: ${mineG} · ${(tb.guessed || []).includes(other) ? 'revealing…' : `waiting for ${on}…`}` : '';
+  $('#tbOther').textContent = mineG == null && (tb.guessed || []).includes(other) ? `${on} has guessed.` : '';
+  const last = tb.last;
+  $('#tbLast').textContent = last ? `Last try: the number was ${last.secret}. ${last.guesses[st.me] != null ? 'You guessed ' + last.guesses[st.me] : "You didn't guess"}, ${on} ${last.guesses[other] != null ? 'guessed ' + last.guesses[other] : "didn't guess"} - still level, so again!` : '';
+  if (mineG == null && document.activeElement !== $('#tbIn')) $('#tbIn').focus();
+}
+async function sendGuess(){
+  const v = parseInt($('#tbIn').value, 10);
+  if (!(v >= 1 && v <= 1000)) return toast('Guess a number from 1 to 1000.');
+  if (await act('/api/guess', {guess: v})) $('#tbIn').value = '';
+}
+$('#tbGo').onclick = sendGuess;
+$('#tbIn').addEventListener('keydown', e => { if (e.key === 'Enter') sendGuess(); });
+
+// Tell me when my match is decided, and when my next one is about to start.
+function champNews(prev, st){
+  const a = prev && prev.champ, c = st.champ;
+  if (!a || !c || !c.matches.length) return;
+  if (c.ended && !a.ended) return toast('The host ended the championship.');
+  if (a.mine != null && c.mine !== a.mine){
+    const m = c.matches.find(x => x.id === a.mine);
+    if (m && m.state === 'done'){
+      const won = m.winner === st.me, other = nameOf(st, cOpp(m, st.me));
+      toast(won ? `You beat ${other}${m.score ? ' ' + m.score : ''}!` : `${other} won this one.`);
+    }
+  }
+  const mine = c.matches.find(m => m.id === c.mine);
+  const before = mine && a.matches.find(x => x.id === mine.id);
+  if (mine && mine.state === 'ready' && (!before || before.state !== 'ready') && navigator.vibrate) navigator.vibrate([120, 80, 120]);
+}
 
 // ---------- tournament: queue editor
 let tq = [], tqBusy = false, dragging = null;
@@ -1542,20 +1886,20 @@ $('#lReqs').addEventListener('click', e => {
 $('#wCancel').onclick = async () => { await act('/api/leave'); leaveLocal(); };
 
 $('#gBoard').addEventListener('click', e => {
-  const c = e.target.closest('.cell'); if (!c || !S || S.phase !== 'playing') return;
+  const c = e.target.closest('.cell'); if (!c || !G || G.phase !== 'playing' || G.spectating) return;
   const num = +c.dataset.num;
-  if (S.called.includes(num)) return;
-  if (S.turn !== S.me) return toast('Wait for your turn');
+  if (G.called.includes(num)) return;
+  if (G.turn !== G.me) return toast('Wait for your turn');
   if (selected === num) return callNum();     // second tap = call
-  selected = num; renderGame(S, S);
+  selected = num; renderGame(G, G);
 });
 $('#tBoard').addEventListener('click', e => {
-  const c = e.target.closest('.tcell'); if (!c || !S || S.phase !== 'playing' || !S.ttt) return;
-  const i = +c.dataset.cell, t = S.ttt;
+  const c = e.target.closest('.tcell'); if (!c || !G || G.phase !== 'playing' || !G.ttt || G.spectating) return;
+  const i = +c.dataset.cell, t = G.ttt;
   if (t.pause || (t.cells || [])[i]) return;
-  if (S.turn !== S.me) return toast('Wait for your turn');
+  if (G.turn !== G.me) return toast('Wait for your turn');
   if (tSel === i) return placeCell();     // second tap = place
-  tSel = i; renderTtt(S, S);
+  tSel = i; renderTtt(G, G);
 });
 async function placeCell(){
   if (tSel == null) return;

@@ -14,6 +14,8 @@ class GameInfo {
 
   String get players => id == 'tournament'
       ? 'Several games'
+      : id == 'championship'
+      ? '2–8 players'
       : maxPlayers == 2
       ? '2 players'
       : '2–$maxPlayers players';
@@ -42,8 +44,17 @@ const GameInfo tournament = GameInfo(
   30,
 );
 
+/// Not a game itself: a knockout of 1v1 matches in one chosen game.
+const GameInfo championship = GameInfo(
+  'championship',
+  'Championship',
+  'Knockout 1v1 matches in one game. Last one standing wins.',
+  8,
+);
+
 GameInfo? gameById(String? id) {
   if (id == tournament.id) return tournament;
+  if (id == championship.id) return championship;
   for (final g in games) {
     if (g.id == id) return g;
   }
@@ -66,6 +77,7 @@ class GameIcon extends StatelessWidget {
         color: C.accent,
         size: size * 0.62,
       ),
+      'championship' => CustomPaint(painter: _BracketIconPainter()),
       _ => Center(
         child: Text(
           '?',
@@ -192,7 +204,10 @@ Future<String?> pickGame(
   bool withTournament = true,
   String title = 'Choose a game',
 }) {
-  final list = [if (withTournament) tournament, ...games];
+  final list = [
+    if (withTournament) ...[tournament, championship],
+    ...games,
+  ];
   return showDialog<String>(
     context: context,
     builder: (c) => Dialog(
@@ -326,4 +341,48 @@ class _GameTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A small knockout bracket: four lines joining into two, then one.
+class _BracketIconPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final line = Paint()
+      ..color = C.muted
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.045
+      ..strokeCap = StrokeCap.round;
+    final win = Paint()
+      ..color = C.accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.06
+      ..strokeCap = StrokeCap.round;
+    final x0 = s * 0.2, x1 = s * 0.42, x2 = s * 0.64, x3 = s * 0.8;
+    final ys = [0.24, 0.4, 0.6, 0.76].map((f) => s * f).toList();
+    for (var pair = 0; pair < 2; pair++) {
+      final a = ys[pair * 2], b = ys[pair * 2 + 1], mid = (a + b) / 2;
+      final p = Path()
+        ..moveTo(x0, a)
+        ..lineTo(x1, a)
+        ..lineTo(x1, b)
+        ..lineTo(x0, b)
+        ..moveTo(x1, mid)
+        ..lineTo(x2, mid);
+      canvas.drawPath(p, pair == 0 ? win : line);
+    }
+    final m1 = (ys[0] + ys[1]) / 2, m2 = (ys[2] + ys[3]) / 2;
+    canvas.drawPath(
+      Path()
+        ..moveTo(x2, m1)
+        ..lineTo(x2, m2)
+        ..moveTo(x2, s / 2)
+        ..lineTo(x3, s / 2),
+      win,
+    );
+    canvas.drawCircle(Offset(x3, s / 2), s * 0.06, Paint()..color = C.accent);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
 }

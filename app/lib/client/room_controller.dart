@@ -171,6 +171,10 @@ class RoomController extends ChangeNotifier {
   @visibleForTesting
   void debugApply(GameState st) => _render(st);
 
+  /// The game being played right now: my championship match if I'm in one,
+  /// otherwise the room's own game.
+  GameState? get play => state?.match ?? state;
+
   void _render(GameState st) {
     final prev = state;
     state = st;
@@ -189,21 +193,22 @@ class RoomController extends ChangeNotifier {
       overDismissed = false;
       results = null;
     }
-    if (selected != null && (st.called.contains(selected) || !st.myTurn)) {
+    final g = st.match ?? st, pg = prev?.match ?? prev;
+    if (selected != null && (g.called.contains(selected) || !g.myTurn)) {
       selected = null;
     }
-    final cells = st.ttt?.cells;
+    final cells = g.ttt?.cells;
     final cell = selectedCell;
     if (cell != null &&
-        (!st.myTurn ||
+        (!g.myTurn ||
             cells == null ||
             cell >= cells.length ||
             cells[cell] != null)) {
       selectedCell = null;
     }
-    final wasMyTurn =
-        prev != null && prev.phase == 'playing' && prev.turn == st.me;
-    if (st.myTurn && !wasMyTurn) HapticFeedback.heavyImpact();
+    final wasMyTurn = pg != null && pg.phase == 'playing' && pg.turn == g.me;
+    if (g.myTurn && !wasMyTurn) HapticFeedback.heavyImpact();
+    _champNews(prev?.champ, st);
     if (prev != null && prev.isWaiting && !st.isWaiting) toast("You're in!");
     if (prev != null && st.buzz > prev.buzz) {
       buzzed += 1; // lets the screen shake
@@ -249,7 +254,7 @@ class RoomController extends ChangeNotifier {
 
   // ------------------------------------------------------------- game actions
   void tapCell(int num) {
-    final st = state;
+    final st = play;
     if (st == null || st.phase != 'playing') return;
     if (st.called.contains(num)) return;
     if (!st.myTurn) {
@@ -274,7 +279,7 @@ class RoomController extends ChangeNotifier {
 
   /// Tic-tac-toe: first tap picks a cell, second tap (or Place) plays it.
   void tapTttCell(int cell) {
-    final st = state;
+    final st = play;
     final cells = st?.ttt?.cells;
     if (st == null || st.phase != 'playing' || cells == null) return;
     if (cells[cell] != null) return;
@@ -307,6 +312,42 @@ class RoomController extends ChangeNotifier {
     }
     _lastBuzzSent = DateTime.now();
     if (await act('/api/buzz')) toast("👩‍🏫 Buzzed! Teacher's coming…");
+  }
+
+  /// Championship: tell me when my match is decided or a new one is coming.
+  void _champNews(ChampView? before, GameState st) {
+    final c = st.champ;
+    if (before == null || c == null || !c.running) return;
+    if (c.ended && !before.ended) {
+      toast('The host ended the championship.');
+      return;
+    }
+    final prevMine = before.mine;
+    if (prevMine != null && c.mine != prevMine) {
+      final m = c.matches.where((x) => x.id == prevMine).firstOrNull;
+      if (m != null && m.state == 'done') {
+        final won = m.winner == st.me;
+        final other = st.players
+            .where((p) => p.id == m.opponentOf(st.me))
+            .firstOrNull
+            ?.name;
+        toast(
+          won
+              ? (other == null
+                    ? 'You go through!'
+                    : 'You beat $other${m.score.isEmpty ? '' : ' ${m.score}'}!')
+              : '${other ?? 'Your opponent'} won this one.',
+        );
+        if (won) HapticFeedback.mediumImpact();
+      }
+    }
+    final mine = c.myMatch;
+    if (mine != null &&
+        mine.state == 'ready' &&
+        before.matches.where((x) => x.id == mine.id).firstOrNull?.state !=
+            'ready') {
+      HapticFeedback.heavyImpact(); // your next match is about to start
+    }
   }
 
   void dismissResults() {

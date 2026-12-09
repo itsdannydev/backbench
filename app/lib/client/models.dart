@@ -79,6 +79,12 @@ class GameState {
   final String? buzzFrom;
   final TttView? ttt;
   final TourView? tour; // set when the room's game is a tournament
+  final ChampView? champ; // set when the room's game is a championship
+
+  /// Championship: my own match while it's being played, and the match I'm
+  /// watching (seen from one of its players, read-only).
+  final GameState? match, watch;
+  final bool spectating; // this state is a watched match
 
   GameState.fromJson(Map<String, dynamic> j)
     : code = '${j['code']}',
@@ -116,6 +122,23 @@ class GameState {
       tour = j['tour'] is Map
           ? TourView.fromJson(j['tour'] as Map<String, dynamic>)
           : null,
+      champ = j['champ'] is Map
+          ? ChampView.fromJson(j['champ'] as Map<String, dynamic>)
+          : null,
+      // A match's room code is internal ("427:3"): show the room's own.
+      match = j['match'] is Map
+          ? GameState.fromJson({
+              ...(j['match'] as Map<String, dynamic>),
+              'code': j['code'],
+            })
+          : null,
+      watch = j['watch'] is Map
+          ? GameState.fromJson({
+              ...(j['watch'] as Map<String, dynamic>),
+              'code': j['code'],
+            })
+          : null,
+      spectating = j['spectating'] == true,
       ttt = j['ttt'] is Map
           ? TttView.fromJson(j['ttt'] as Map<String, dynamic>)
           : null;
@@ -123,7 +146,7 @@ class GameState {
   bool get isHost => host == me;
   bool get isWaiting => status == 'waiting';
   List<PlayerView> get activePlayers => players.where((p) => !p.left).toList();
-  bool get myTurn => phase == 'playing' && turn == me;
+  bool get myTurn => phase == 'playing' && turn == me && !spectating;
   PlayerView? get mePlayer => players.where((p) => p.id == me).firstOrNull;
   PlayerView? get turnPlayer => players.where((p) => p.id == turn).firstOrNull;
   int? get last => called.isEmpty ? null : called.last;
@@ -278,5 +301,121 @@ class TourView {
     return [
       for (final x in s) (1 + s.where((o) => o.total > x.total).length, x),
     ];
+  }
+}
+
+// ---------------------------------------------------------------- championship
+
+class TieBreakView {
+  final int round;
+  final double left; // seconds left to guess
+  final List<String> guessed; // who has guessed this round
+  final int? mine; // my guess this round
+  final int? lastSecret; // previous round, revealed
+  final Map<String, int> lastGuesses;
+
+  TieBreakView.fromJson(Map<String, dynamic> j)
+    : round = (j['round'] as num?)?.toInt() ?? 0,
+      left = (j['left'] as num?)?.toDouble() ?? 0,
+      guessed = [for (final g in (j['guessed'] as List? ?? const [])) '$g'],
+      mine = (j['mine'] as num?)?.toInt(),
+      lastSecret = ((j['last'] as Map?)?['secret'] as num?)?.toInt(),
+      lastGuesses = {
+        for (final e
+            in ((j['last'] as Map?)?['guesses'] as Map? ?? const {}).entries)
+          '${e.key}': (e.value as num).toInt(),
+      };
+}
+
+class ChampMatchView {
+  final int id, round, slot;
+  final bool third;
+  final String? a, b;
+  final bool aKnown, bKnown;
+  final String state; // waiting | ready | playing | tiebreak | done
+  final String? winner, loser;
+  final String how; // '' | bye | walkover | left | tiebreak
+  final String score;
+  final double? startLeft;
+  final List<String> go; // while 'ready': players who tapped Start now
+  final TieBreakView? tb;
+
+  ChampMatchView.fromJson(Map<String, dynamic> j)
+    : id = (j['id'] as num).toInt(),
+      round = (j['round'] as num).toInt(),
+      slot = (j['slot'] as num).toInt(),
+      third = j['third'] == true,
+      a = j['a'] as String?,
+      b = j['b'] as String?,
+      aKnown = j['a_known'] == true,
+      bKnown = j['b_known'] == true,
+      state = '${j['state']}',
+      winner = j['winner'] as String?,
+      loser = j['loser'] as String?,
+      how = '${j['how'] ?? ''}',
+      score = '${j['score'] ?? ''}',
+      startLeft = (j['start_left'] as num?)?.toDouble(),
+      go = [for (final x in (j['go'] as List?) ?? const []) '$x'],
+      tb = j['tb'] is Map
+          ? TieBreakView.fromJson(j['tb'] as Map<String, dynamic>)
+          : null;
+
+  bool get live => state == 'playing' || state == 'tiebreak';
+  bool has(String id) => (aKnown && a == id) || (bKnown && b == id);
+  String? opponentOf(String id) => a == id ? b : (b == id ? a : null);
+}
+
+class ChampView {
+  final String? game;
+  final int rounds;
+  final bool done;
+  final bool ended; // the host ended it early
+  final int? mine, watching;
+  final String? watchSide;
+  final List<ChampMatchView> matches;
+
+  ChampView.fromJson(Map<String, dynamic> j)
+    : game = j['game'] as String?,
+      rounds = (j['rounds'] as num?)?.toInt() ?? 0,
+      done = j['done'] == true,
+      ended = j['ended'] == true,
+      mine = (j['mine'] as num?)?.toInt(),
+      watching = (j['watching'] as num?)?.toInt(),
+      watchSide = j['watch_side'] as String?,
+      matches = [
+        for (final m in (j['matches'] as List? ?? const []))
+          ChampMatchView.fromJson(m as Map<String, dynamic>),
+      ];
+
+  bool get running => matches.isNotEmpty;
+  ChampMatchView? get myMatch =>
+      mine == null ? null : matches.where((m) => m.id == mine).firstOrNull;
+
+  ChampMatchView? at(int round, int slot) => matches
+      .where((m) => !m.third && m.round == round && m.slot == slot)
+      .firstOrNull;
+  ChampMatchView? get finalMatch => rounds == 0 ? null : at(rounds - 1, 0);
+  ChampMatchView? get thirdMatch => matches.where((m) => m.third).firstOrNull;
+
+  /// "Final", "Semi-final", "Quarter-final", "3rd place".
+  String roundName(ChampMatchView m) {
+    if (m.third) return '3rd place';
+    return switch (rounds - 1 - m.round) {
+      0 => 'Final',
+      1 => 'Semi-final',
+      2 => 'Quarter-final',
+      _ => 'Round ${m.round + 1}',
+    };
+  }
+
+  /// My most recent finished match (for "You beat Bob 2–0").
+  ChampMatchView? lastDoneOf(String id) {
+    ChampMatchView? best;
+    for (final m in matches) {
+      if (m.state == 'done' && m.has(id) && m.how != 'bye') {
+        if (best == null || m.round > best.round || m.third) best = m;
+      }
+    }
+    return best;
   }
 }
