@@ -9,7 +9,8 @@ It reads the version from pubspec.yaml and the repo from
 lib/update/update_config.dart, then writes build/release/v<version>/ with:
   - the APKs, renamed backbench-<version>-<abi>.apk
   - version.json, which the app downloads to find the update
-and prints the `gh release create` command that uploads them.
+and prints the release notes' download table (links and sizes) and the
+`gh release create` command that uploads them.
 It only reads files and writes into build/release; it builds nothing.
 """
 import argparse
@@ -23,6 +24,18 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 APK_DIR = APP / "build/app/outputs/flutter-apk"
 ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"]
+# Download-table rows in release-notes/, in order: (abi, device, processor).
+TABLE = [
+    ("arm64-v8a", "**Most phones today**", "64-bit (ARM)"),
+    ("armeabi-v7a", "Old phones", "32-bit (ARM)"),
+    ("x86_64", "Emulators and PCs (Chromebooks, Android on PC)", "64-bit (x86)"),
+    ("universal", "Any device: works everywhere, but larger", "All of the above"),
+]
+
+
+def mb(size):
+    """Size as GitHub shows it on a release page (MiB, 1 decimal)."""
+    return f"{size / 1048576:.1f} MB"
 
 
 def fail(msg):
@@ -69,13 +82,22 @@ def main():
             "sha256": hashlib.sha256(data).hexdigest(),
             "size": len(data),
         }
-        print(f"  {name}  {len(data) / 1048576:.1f} MB")
+        print(f"  {name}  {mb(len(data))}")
     if not apks:
         fail(f"no release APKs in {APK_DIR}; build them first")
 
     manifest = {"version": version, "build": build, "notes": notes, "apks": apks}
     (out / "version.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"  version.json  (version {version}, build {build})")
+
+    print(f"\nDownload table for release-notes/{tag}.md:\n")
+    print("| Device | Processor | APK | Size |")
+    print("|---|---|---|---|")
+    for abi, device, cpu in TABLE:
+        if abi in apks:
+            a = apks[abi]
+            name = a["url"].rsplit("/", 1)[1]
+            print(f"| {device} | {cpu} | [`{name}`]({a['url']}) | {mb(a['size'])} |")
 
     files = " ".join(str(p.relative_to(APP)) for p in sorted(out.iterdir()))
     print(f"\nWrote {out.relative_to(APP)}/. Upload with:\n")
