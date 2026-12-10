@@ -628,7 +628,7 @@ class _RoomScreenState extends State<RoomScreen> {
             Expanded(
               child: Text(
                 text,
-                maxLines: 1,
+                maxLines: 2, // "Watching Ann vs Bob · Ann's board" is long
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
@@ -921,8 +921,10 @@ class _RoomScreenState extends State<RoomScreen> {
     String? lastLine;
     if (last != null) {
       final other = _nameOf(st, last.opponentOf(st.me));
-      final score = last.score.isEmpty ? '' : ' ${last.score}';
-      lastLine = last.winner == st.me
+      final score = last.score.isEmpty ? '' : ' ${last.winnerScore}';
+      lastLine = last.how == 'dropped'
+          ? 'You and $other both lost connection.'
+          : last.winner == st.me
           ? (last.how == 'left' || last.how == 'walkover'
                 ? '$other is out - you go through.'
                 : 'You beat $other$score'
@@ -1377,9 +1379,19 @@ class _RoomScreenState extends State<RoomScreen> {
   Widget _waitingRoom(GameState st) {
     final host = st.players.where((p) => p.id == st.host).firstOrNull;
     final players = st.activePlayers;
-    final ttt = st.game == 'tictactoe' ? st.ttt : null;
+    final champ = st.champ, tour = st.tour;
+    // A championship of tic-tac-toe shows the matches' grid too.
+    final ttt =
+        st.game == 'tictactoe' || (champ != null && champ.game == 'tictactoe')
+        ? st.ttt
+        : null;
     final gameName = gameById(st.game)?.name;
     final sub = switch (st.phase) {
+      'playing' when champ != null && champ.running =>
+        'Championship in progress. You can join once it ends.',
+      'playing' when tour != null && tour.running =>
+        'Tournament in progress (game ${tour.index + 1} of '
+            '${tour.queue.length}). You can join once it ends.',
       'playing' when ttt != null =>
         '$gameName in progress (round ${ttt.round} of ${ttt.rounds}).',
       'playing' =>
@@ -1469,6 +1481,11 @@ class _RoomScreenState extends State<RoomScreen> {
                     const SizedBox(width: 8),
                     if (ttt != null)
                       stat('${ttt.size}×${ttt.size}', '${ttt.win} in a row')
+                    else if (st.game == null ||
+                        (champ != null && champ.game == null))
+                      stat('?', 'game not chosen yet')
+                    else if (st.game == 'tournament' && tour != null)
+                      stat('${tour.queue.length}', 'games queued')
                     else
                       stat('${st.n}×${st.n}', 'word ${st.word}'),
                   ],
@@ -1512,55 +1529,61 @@ class _RoomScreenState extends State<RoomScreen> {
     final url = urls.isEmpty ? null : urls[i];
     return Section(
       title: 'Invite',
-      child: Row(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Room code',
-                style: TextStyle(color: C.muted, fontSize: 12),
-              ),
-              Text(
-                st.code,
-                style: const TextStyle(
-                  fontSize: 30,
-                  height: 1.1,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 4,
-                  color: C.accent,
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Room code',
+                  style: TextStyle(color: C.muted, fontSize: 12),
+                ),
+                Text(
+                  st.code,
+                  style: const TextStyle(
+                    fontSize: 30,
+                    height: 1.1,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 4,
+                    color: C.accent,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                url == null
+                    ? 'No network found. Turn on your hotspot or join a Wi-Fi.'
+                    : url.replaceFirst('http://', ''),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: url == null ? C.hit : C.muted,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              url == null
-                  ? 'No network found. Turn on your hotspot or join a Wi-Fi.'
-                  : url.replaceFirst('http://', ''),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                color: url == null ? C.hit : C.muted,
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: url == null ? null : () => _showInvite(st),
+              icon: const Icon(Icons.qr_code_2, size: 20),
+              label: const Text(
+                'Invite',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: C.accent,
+                foregroundColor: C.accentInk,
+                // Very narrow screens: a tighter button so the row fits.
+                padding: box.maxWidth < 300
+                    ? const EdgeInsets.symmetric(horizontal: 6)
+                    : null,
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: url == null ? null : () => _showInvite(st),
-            icon: const Icon(Icons.qr_code_2, size: 20),
-            label: const Text(
-              'Invite',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            style: FilledButton.styleFrom(
-              backgroundColor: C.accent,
-              foregroundColor: C.accentInk,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2217,45 +2240,60 @@ class _PlayerRow extends StatelessWidget {
       decoration: BoxDecoration(
         border: divider ? const Border(top: BorderSide(color: C.panel2)) : null,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  if (isTurn)
-                    const WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: EdgeInsets.only(right: 4),
-                        child: Icon(
-                          Icons.play_arrow,
-                          size: 18,
-                          color: C.accent,
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    if (isTurn)
+                      const WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: Padding(
+                          padding: EdgeInsets.only(right: 4),
+                          child: Icon(
+                            Icons.play_arrow,
+                            size: 18,
+                            color: C.accent,
+                          ),
                         ),
                       ),
-                    ),
-                  TextSpan(text: name),
-                  if (you)
-                    const TextSpan(
-                      text: ' (you)',
-                      style: TextStyle(
-                        color: C.muted,
-                        fontWeight: FontWeight.w400,
+                    TextSpan(text: name),
+                    if (you)
+                      const TextSpan(
+                        text: ' (you)',
+                        style: TextStyle(
+                          color: C.muted,
+                          fontWeight: FontWeight.w400,
+                        ),
                       ),
-                    ),
-                ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: isTurn ? C.accent : C.ink,
-                fontWeight: isTurn ? FontWeight.w800 : FontWeight.w400,
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isTurn ? C.accent : C.ink,
+                  fontWeight: isTurn ? FontWeight.w800 : FontWeight.w400,
+                ),
               ),
             ),
-          ),
-          ...trailing,
-        ],
+            // On narrow phones the tags (offline, letters, Buzz...) can be wider
+            // than the row: shrink them to fit rather than overflow.
+            if (trailing.isNotEmpty)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * 0.72),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: trailing,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -3755,6 +3793,7 @@ class _MatchBox extends StatelessWidget {
       'ready' => 'STARTING',
       'done' when m.how == 'bye' => '',
       'done' when m.how == 'left' || m.how == 'walkover' => 'WALKOVER',
+      'done' when m.how == 'dropped' => 'NO WINNER',
       'done' when m.score.isNotEmpty => m.score,
       _ => '',
     };

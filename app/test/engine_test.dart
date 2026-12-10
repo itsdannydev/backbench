@@ -50,6 +50,22 @@ void main() {
     expect(cleanName('x' * 30).length, 16);
   });
 
+  test('names lose control characters and text-direction marks', () {
+    expect(cleanName('\u0000\u0007<b>x</b>'), '<b>x</b>');
+    expect(cleanName('\u202eevil'), 'evil');
+    expect(cleanName('Ann\u200e'), 'Ann');
+    expect(cleanName('A\u001cB'), 'A B'); // as Python's split() sees it
+    expect(cleanName('A\ufeffB'), 'A B');
+    expect(cleanName('👩‍🏫 Kim'), '👩‍🏫 Kim'); // emoji joiners stay
+    expect(() => cleanName('\u200e\u202e'), throwsA(isA<GameError>()));
+    // An invisible mark can't sneak a second "Ann" into the room.
+    final r = room(1); // the host is called P0
+    expect(
+      () => e.join({'build': 1, 'code': r.code, 'name': 'P0\u200e'}),
+      throwsA(isA<GameError>()),
+    );
+  });
+
   test('identical boards finish together and share the place', () {
     final r = room(3);
     e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
@@ -112,6 +128,18 @@ void main() {
     expect(s[b.code]!['waiting'], 1);
     expect(s[b.code]!['players'], 1);
     expect(int.parse(a.code), inInclusiveRange(100, 999));
+  });
+
+  test('a room people keep checking in to is never idle', () {
+    final a = room(2);
+    final quiet = room(1);
+    for (var i = 0; i < 4 * 60; i++) {
+      t += 60; // four hours of polling, no actions
+      st(a.code, a.toks[0]);
+    }
+    e.create({'build': 1, 'name': 'New'}); // creating a room purges idle ones
+    expect(e.rooms.containsKey(a.code), isTrue);
+    expect(e.rooms.containsKey(quiet.code), isFalse);
   });
 
   group('join approval', () {
@@ -1355,6 +1383,45 @@ void main() {
       expect(s['log'].last, contains('is the champion'));
     });
 
+    test('the log puts the winner\'s score first, the bracket keeps a–b', () {
+      final r = champ(2);
+      final tokOf = {for (var i = 0; i < 2; i++) r.ids[i]: r.toks[i]};
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final c = e.rooms[r.code]!.champ!;
+      final f = c.finalMatch;
+      winTtt(r.code, tokOf, f.room!, f.b!); // the bottom player wins 2–0
+      final s = pollAll(r.code, r.toks);
+      final names = {for (final p in s['players'] as List) p['id']: p['name']};
+      expect(f.score, '0–2');
+      expect(s['log'], contains('${names[f.b]} beat ${names[f.a]} 2–0'));
+    });
+
+    test('a match won by a lost connection has no score in the log', () {
+      final r = champ(2);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final f = e.rooms[r.code]!.champ!.finalMatch;
+      expect(f.state, 'playing');
+      // Only the first player keeps checking in.
+      for (var i = 0; i < 15; i++) {
+        t += 1;
+        pollAll(r.code, [r.toks[0]]);
+      }
+      final s = st(r.code, r.toks[0]);
+      final names = {for (final p in s['players'] as List) p['id']: p['name']};
+      expect(f.state, 'done');
+      expect(f.winner, r.ids[0]);
+      expect(f.score, '');
+      expect(
+        s['log'],
+        contains(
+          '${names[r.ids[0]]} beat ${names[r.ids[1]]} '
+          '(${names[r.ids[1]]} lost connection)',
+        ),
+      );
+    });
+
     test('Start now: a match begins once both its players tap it', () {
       final r = champ(4);
       e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
@@ -1482,6 +1549,72 @@ void main() {
       expect(m.winner, m.b);
       expect(m.how, 'tiebreak');
       expect(s['phase'], 'over');
+    });
+
+    test('both players lose connection: their next opponent goes through', () {
+      final r = champ(4);
+      final tokOf = {for (var i = 0; i < 4; i++) r.ids[i]: r.toks[i]};
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final c = e.rooms[r.code]!.champ!;
+      // The semi-final without the host goes silent; the other keeps polling.
+      final quiet = [
+        c.at(0, 0)!,
+        c.at(0, 1)!,
+      ].firstWhere((m) => m.a != r.ids[0] && m.b != r.ids[0]);
+      final other = identical(quiet, c.at(0, 0)) ? c.at(0, 1)! : c.at(0, 0)!;
+      final alive = [tokOf[other.a]!, tokOf[other.b]!];
+      for (var i = 0; i < 12; i++) {
+        t += 1;
+        pollAll(r.code, alive);
+      }
+      expect(quiet.state, 'done');
+      expect(quiet.how, 'dropped');
+      expect(quiet.winner, isNull);
+      expect(
+        st(r.code, alive[0])['log'],
+        contains(endsWith('both lost connection')),
+      );
+      // The other semi-final's winner wins the final by walkover.
+      winTtt(
+        r.code,
+        {
+          for (final id in [other.a!, other.b!]) id: tokOf[id]!,
+        },
+        other.room!,
+        other.a!,
+      );
+      pollAll(r.code, alive);
+      expect(c.finalMatch.winner, other.a);
+      expect(c.finalMatch.how, 'walkover');
+      expect(c.third!.winner, other.b);
+      expect(st(r.code, alive[0])['phase'], 'over');
+    });
+
+    test('tie-break: a disconnected player loses even if the other never '
+        'guesses', () {
+      final r = champ(2);
+      e.runAction('/api/start', {'code': r.code, 'token': r.toks[0]});
+      countdown(r.code, r.toks);
+      final m = e.rooms[r.code]!.champ!.finalMatch;
+      m.room!.phase = 'over';
+      for (final q in m.room!.players) {
+        q.rank = 1;
+      }
+      pollAll(r.code, r.toks);
+      expect(m.state, 'tiebreak');
+      // Only the first player keeps checking in, and never guesses.
+      for (var i = 0; i < 15; i++) {
+        t += 1;
+        pollAll(r.code, [r.toks[0]]);
+      }
+      expect(m.state, 'done');
+      expect(m.winner, r.ids[0]);
+      expect(m.score, '');
+      expect(
+        st(r.code, r.toks[0])['log'],
+        contains(endsWith('lost connection)')),
+      );
     });
 
     test(

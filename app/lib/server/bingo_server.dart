@@ -30,14 +30,18 @@ class BingoServer {
     final http = await HttpServer.bind(InternetAddress.anyIPv4, port);
     http.autoCompress = false;
     _http = http;
-    http.listen((req) {
-      _handle(req).catchError((Object e, StackTrace st) {
-        stderr.writeln('bingo: request failed: $e\n$st');
-        try {
-          req.response.close();
-        } catch (_) {}
-      });
-    });
+    http.listen(
+      (req) {
+        _handle(req).catchError((Object e, StackTrace st) {
+          stderr.writeln('bingo: request failed: $e\n$st');
+          try {
+            req.response.close();
+          } catch (_) {}
+        });
+      },
+      // A failed accept (e.g. the network dropping) must not stop the server.
+      onError: (Object e) => stderr.writeln('bingo: server socket error: $e'),
+    );
   }
 
   Future<void> stop() async {

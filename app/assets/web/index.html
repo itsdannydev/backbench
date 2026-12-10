@@ -124,6 +124,7 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
   padding:3px 9px;cursor:pointer;white-space:nowrap}
 .buzz:active{transform:scale(.94)}
 .shake{animation:shake .5s}
+html,body{overflow-x:clip}   /* the shake must not make the page wider than the screen */
 @keyframes shake{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
 .tscores{display:flex;gap:8px;margin:6px 0 4px}
 .tside{flex:1;display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:12px;padding:8px 10px;
@@ -149,6 +150,8 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
 .topr{display:flex;align-items:center;gap:10px}
 .leavetop{border:0;background:none;color:var(--muted);padding:4px;cursor:pointer;display:flex}
 .leavetop svg{width:22px;height:22px}
+@media (max-width:400px){.logo{font-size:24px;letter-spacing:.08em}.topr{gap:4px}}
+@media (max-width:340px){.logo{font-size:21px;letter-spacing:.05em}.topr{gap:2px}}
 .invrow{display:flex;align-items:center;gap:12px}
 .invrow .code{font-size:30px;font-weight:900;letter-spacing:.12em;color:var(--accent);line-height:1.1}
 .invrow .addr{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -210,7 +213,8 @@ input:focus{outline:2px solid var(--accent);border-color:transparent}
   background:var(--panel);color:var(--muted);border:1px solid var(--edge)}
 .mbox.live .mtag{background:var(--hit);color:#fff;border-color:var(--hit)}
 .strip{display:flex;align-items:center;gap:8px;background:var(--panel2);border-radius:10px;padding:6px 6px 6px 12px;margin:6px 0 4px}
-.strip .st{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip .st{flex:1;min-width:0;font-weight:700;overflow:hidden;line-height:1.25;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .strip button{border:0;background:none;color:var(--accent);font:inherit;font-weight:700;cursor:pointer;padding:4px 8px}
 .cstat{text-align:center}
 .cstat .big{font-size:20px;font-weight:900;margin:2px 0}
@@ -880,16 +884,21 @@ document.addEventListener('click', e => {
 function renderWaiting(st){
   const host = st.players.find(p => p.id === st.host);
   $('#wTitle').textContent = `Waiting for ${host ? host.name : 'the host'} to let you in…`;
-  const g = gameInfo(st.game), t = st.game === 'tictactoe' ? st.ttt : null;
+  const c = st.champ, tr = st.tour;
+  // A championship of tic-tac-toe shows the matches' grid too.
+  const g = gameInfo(st.game), t = st.game === 'tictactoe' || (c && c.game === 'tictactoe') ? st.ttt : null;
   $('#wSub').textContent = st.phase === 'lobby' ? `Room ${st.code} · in the lobby${g ? ' · game: ' + g.name : ''}`
+    : st.phase === 'playing' && c && c.matches.length ? `Room ${st.code} · championship in progress. You can join once it ends.`
+    : st.phase === 'playing' && tr && tr.index >= 0 ? `Room ${st.code} · tournament in progress (game ${tr.index + 1} of ${tr.queue.length}). You can join once it ends.`
     : st.phase === 'playing' && t ? `Room ${st.code} · ${g.name} in progress (round ${t.round} of ${t.rounds})`
     : st.phase === 'playing' ? `Room ${st.code} · game in progress (${st.called.length}/${st.n*st.n} called). You can join next round.`
     : `Room ${st.code} · game just finished`;
   $('#wPlayers').textContent = `${st.players.filter(p => !p.left).length}/${st.max}`;
   $('#wWaiting').textContent = st.waiting.length;
   $('#wQueue').textContent = st.queue ? '#' + st.queue : '–';
-  $('#wGrid').textContent = t ? `${t.size}×${t.size}` : `${st.n}×${st.n}`;
-  $('#wWord').textContent = t ? `${t.win} in a row` : 'word ' + st.word;
+  const none = !st.game || (c && !c.game), queued = st.game === 'tournament' && tr;
+  $('#wGrid').textContent = t ? `${t.size}×${t.size}` : none ? '?' : queued ? tr.queue.length : `${st.n}×${st.n}`;
+  $('#wWord').textContent = t ? `${t.win} in a row` : none ? 'game not chosen yet' : queued ? 'games queued' : 'word ' + st.word;
   $('#wNames').innerHTML = st.players.filter(p => !p.left).map(p =>
     `<span class="chip">${esc(p.name)}${p.id === st.host ? ' ★' : ''}</span>`).join('');
 }
@@ -1466,6 +1475,7 @@ function drawBracket(el, st){
     const live = m.state === 'playing' || m.state === 'tiebreak';
     const tag = m.state === 'playing' ? 'LIVE' : m.state === 'tiebreak' ? 'TIE-BREAK' : m.state === 'ready' ? 'STARTING'
       : m.state === 'done' && (m.how === 'left' || m.how === 'walkover') ? 'WALKOVER'
+      : m.state === 'done' && m.how === 'dropped' ? 'NO WINNER'
       : m.state === 'done' && m.score ? m.score : '';
     const mine = cHas(m, st.me), watchable = live && !mine;
     html += `<${watchable ? 'button' : 'div'} class="mbox${mine ? ' mine' : ''}${live ? ' live' : ''}" ${watchable ? `data-watch="${m.id}" title="Watch this match"` : ''}
@@ -1542,9 +1552,10 @@ function renderChampStatus(st, mine){
   const last = lastDoneOf(c, st.me);
   let lastLine = '';
   if (last){
-    const other = nameOf(st, cOpp(last, st.me)), sc = last.score ? ' ' + last.score : '';
+    const other = nameOf(st, cOpp(last, st.me)), sc = last.score ? ' ' + winnerScore(last) : '';
     const tb = last.how === 'tiebreak' ? ' on the tie-break' : '';
-    lastLine = last.winner === st.me
+    lastLine = last.how === 'dropped' ? `You and ${other} both lost connection.`
+      : last.winner === st.me
       ? (last.how === 'left' || last.how === 'walkover' ? `${other} is out - you go through.` : `You beat ${other}${sc}${tb}.`)
       : `${other} beat you${sc}${tb}.`;
   }
@@ -1615,6 +1626,11 @@ async function sendGuess(){
 $('#tbGo').onclick = sendGuess;
 $('#tbIn').addEventListener('keydown', e => { if (e.key === 'Enter') sendGuess(); });
 
+// A match score with the winner's wins first ("2–1"); m.score is in bracket order (a–b).
+function winnerScore(m){
+  const p = (m.score || '').split('–');
+  return m.winner === m.b && p.length === 2 ? `${p[1]}–${p[0]}` : m.score;
+}
 // Tell me when my match is decided, and when my next one is about to start.
 function champNews(prev, st){
   const a = prev && prev.champ, c = st.champ;
@@ -1624,7 +1640,11 @@ function champNews(prev, st){
     const m = c.matches.find(x => x.id === a.mine);
     if (m && m.state === 'done'){
       const won = m.winner === st.me, other = nameOf(st, cOpp(m, st.me));
-      toast(won ? `You beat ${other}${m.score ? ' ' + m.score : ''}!` : `${other} won this one.`);
+      const tb = m.how === 'tiebreak' ? ' on the tie-break' : '';
+      toast(m.how === 'dropped' ? "You both lost connection - you're out."
+        : won ? (m.how === 'left' || m.how === 'walkover' ? `${other} is out - you go through!`
+          : `You beat ${other}${m.score ? ' ' + winnerScore(m) : ''}${tb}!`)
+        : `${other} won this one${tb}.`);
     }
   }
   const mine = c.matches.find(m => m.id === c.mine);
@@ -1781,8 +1801,14 @@ function showTourResults(st){
   const t = st.tour, key = st.code + ':' + t.index;
   if (tourShown.key !== key){
     clearTimeout(tourShown.timer);
-    tourShown = {key, overall: false, timer: setTimeout(() => { tourShown.overall = true; if (S) showTourResults(S); }, 2600)};
+    // Later, slide into the overall standings - only if the results are still
+    // open, and with the state they show (the room may have moved on by then).
+    tourShown = {key, overall: false, timer: setTimeout(() => {
+      tourShown.overall = true;
+      if (tourShown.st && !$('#tourOver').classList.contains('hidden')) showTourResults(tourShown.st);
+    }, 2600)};
   }
+  tourShown.st = st;
   const overall = tourShown.overall;
   const cur = t.queue[t.index], name = cur ? (gameInfo(cur.game) || {name: 'Game'}).name : 'Game';
   const byGame = t.standings.slice().sort((a, b) => (a.place ?? 1e9) - (b.place ?? 1e9));

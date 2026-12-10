@@ -70,6 +70,11 @@ void _sendAll(
   }
 }
 
+/// A failed send (e.g. "Network is unreachable" while Wi-Fi or the hotspot
+/// reconnects) is reported later as an error on the socket's stream, not
+/// thrown by send(). Without an onError handler it would crash the app.
+void _ignoreSocketError(Object _) {}
+
 /// Runs on the hosting device.
 class DiscoveryAnnouncer {
   RawDatagramSocket? _sock;
@@ -97,10 +102,16 @@ class DiscoveryAnnouncer {
           sock.send(packet(), dg.address, dg.port);
         }
       } catch (_) {}
-    });
+    }, onError: _ignoreSocketError);
 
-    Future<void> announce() async =>
+    Future<void> announce() async {
+      try {
         _sendAll(sock, packet(), await broadcastTargets(), announcePort);
+      } catch (_) {
+        /* no network right now: try again on the next tick */
+      }
+    }
+
     await announce();
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => announce());
   }
@@ -134,10 +145,14 @@ class DiscoveryListener {
       if (ev != RawSocketEvent.read) return;
       final dg = sock.receive();
       if (dg != null) _onPacket(dg);
-    });
+    }, onError: _ignoreSocketError);
     final query = utf8.encode(jsonEncode({'t': _queryTag, 'v': 1}));
     Future<void> tick() async {
-      _sendAll(sock, query, await broadcastTargets(), queryPort);
+      try {
+        _sendAll(sock, query, await broadcastTargets(), queryPort);
+      } catch (_) {
+        /* no network right now: try again on the next tick */
+      }
       final cutoff = DateTime.now().subtract(const Duration(seconds: 7));
       final before = _found.length;
       _found.removeWhere((_, s) => s.lastSeen.isBefore(cutoff));

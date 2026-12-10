@@ -331,12 +331,17 @@ class RoomController extends ChangeNotifier {
             .where((p) => p.id == m.opponentOf(st.me))
             .firstOrNull
             ?.name;
+        final tb = m.how == 'tiebreak' ? ' on the tie-break' : '';
         toast(
-          won
+          m.how == 'dropped'
+              ? 'You both lost connection - you\'re out.'
+              : won
               ? (other == null
                     ? 'You go through!'
-                    : 'You beat $other${m.score.isEmpty ? '' : ' ${m.score}'}!')
-              : '${other ?? 'Your opponent'} won this one.',
+                    : m.how == 'left' || m.how == 'walkover'
+                    ? '$other is out - you go through!'
+                    : 'You beat $other${m.score.isEmpty ? '' : ' ${m.winnerScore}'}$tb!')
+              : '${other ?? 'Your opponent'} won this one$tb.',
         );
         if (won) HapticFeedback.mediumImpact();
       }

@@ -185,8 +185,9 @@ class ChampMatch {
   bool aKnown = false, bKnown = false; // whether the slot is decided yet
   String state = 'waiting'; // waiting | ready | playing | tiebreak | done
   String? winner, loser;
-  String how = ''; // '' | bye | walkover | left | tiebreak
+  String how = ''; // '' | bye | walkover | left | tiebreak | dropped
   String score = ''; // e.g. "2–1" for tic-tac-toe
+  bool dropped = false; // decided because the loser lost connection
   double startAt = 0; // while 'ready'
   final Set<String> go = {}; // players who tapped Start now
   Room? room; // while playing (and kept for the final board)
@@ -339,6 +340,7 @@ class Room {
   int? tLast; // last cell played
   int tDraws = 0;
   double? tPauseSince; // set between rounds
+  bool forfeit = false; // the last game ended because a player lost connection
 
   Tour? tour; // set while the room's game is a tournament
   Champ? champ; // set while the room's game is a championship
@@ -408,8 +410,24 @@ int? _pyInt(Object? v) {
   return null;
 }
 
+/// Control characters and invisible text-direction marks: they can flip how
+/// the rest of a line is shown, or make "Ann" and "Ann" count as different names.
+bool _badNameRune(int o) =>
+    o <= 0x1F ||
+    (o >= 0x7F && o <= 0x9F) ||
+    o == 0x061C ||
+    o == 0x200E ||
+    o == 0x200F ||
+    o == 0xFEFF ||
+    (o >= 0x202A && o <= 0x202E) ||
+    (o >= 0x2066 && o <= 0x2069);
+
 String cleanName(Object? name) {
-  final s = _takeRunes(_collapseWs(_truthy(name) ? _str(name) : ''), 16);
+  final raw = _truthy(name) ? _str(name) : '';
+  final spaced = String.fromCharCodes(
+    raw.runes.map((r) => _badNameRune(r) ? 0x20 : r),
+  );
+  final s = _takeRunes(_collapseWs(spaced), 16);
   if (s.isEmpty) throw GameError('Enter your name.');
   return s;
 }
@@ -666,17 +684,17 @@ class BingoEngine {
     room.touch();
   }
 
+  /// Disconnected for longer than the grace period.
+  bool _lost(Player p) =>
+      !p.online && clock() - p.seen >= offlineAfter + offlineGrace;
+
   /// Two players left and one has been disconnected for longer than the
   /// grace period: the one still connected wins.
   void _forfeitIfDisconnected(Room room) {
     if (room.phase != 'playing') return;
     final c = room.competing;
     if (c.length != 2) return;
-    final lost = c
-        .where(
-          (p) => !p.online && clock() - p.seen >= offlineAfter + offlineGrace,
-        )
-        .toList();
+    final lost = c.where(_lost).toList();
     if (lost.length != 1) return;
     final loser = lost.first;
     final winner = c.firstWhere((p) => !identical(p, loser));
@@ -688,6 +706,7 @@ class BingoEngine {
     } else {
       winner.rank = room.rankedCount + 1;
     }
+    room.forfeit = true;
     room.addLog('${loser.name} lost connection - ${winner.name} wins');
     room.addLog('Game over!');
     room.touch();
@@ -977,6 +996,8 @@ class BingoEngine {
     final room = _getRoom(code);
     final p = _getPlayer(room, token);
     p.seen = clock();
+    // Someone is still checking in, so the room isn't idle.
+    room.active = p.seen;
     _noteBuild(p, build);
     _purgeWaiting(room);
     _tick(room);
@@ -1630,6 +1651,25 @@ class BingoEngine {
           changed = true;
           continue;
         }
+        if (m.state != 'waiting' && m.aKnown && m.bKnown) {
+          final lostA = a != null && _lost(a), lostB = b != null && _lost(b);
+          if (lostA && lostB) {
+            // Both lost connection: nobody goes through, so their next
+            // opponent wins by walkover.
+            room.addLog('${a.name} and ${b.name} both lost connection');
+            _champDone(room, m, null, 'dropped');
+            changed = true;
+            continue;
+          }
+          if (m.state == 'tiebreak' && (lostA || lostB)) {
+            m
+              ..dropped = true
+              ..score = ''; // a level score isn't a result
+            _champDone(room, m, lostA ? m.b : m.a, '');
+            changed = true;
+            continue;
+          }
+        }
         if (m.state == 'playing') {
           final g = m.room!;
           _tick(g);
@@ -1698,10 +1738,23 @@ class BingoEngine {
     room.touch();
   }
 
+  /// The match score with the winner's wins first ("2–1"). [ChampMatch.score]
+  /// itself stays in bracket order (a–b), which is what the bracket shows.
+  String _winnerFirst(ChampMatch m) {
+    final parts = m.score.split('–');
+    return m.winner == m.b && parts.length == 2
+        ? '${parts[1]}–${parts[0]}'
+        : m.score;
+  }
+
   /// A match's game just ended: a winner, or a tie-break if level.
   void _champResult(Room room, ChampMatch m) {
     final a = _byId(room, m.a)!, b = _byId(room, m.b)!;
-    if (m.room!.game == 'tictactoe') m.score = '${a.wins}–${b.wins}';
+    // A lost connection decides it; the rounds won so far aren't a result.
+    m.dropped = m.room!.forfeit;
+    if (m.room!.game == 'tictactoe' && !m.dropped) {
+      m.score = '${a.wins}–${b.wins}';
+    }
     if (a.rank == b.rank) {
       room.addLog('${a.name} and ${b.name} are level - tie-break!');
       _tieBreakStart(m);
@@ -1753,9 +1806,10 @@ class BingoEngine {
       if (w != null && l != null) {
         room.addLog(
           '${w.name} beat ${l.name}'
-          '${m.score.isEmpty ? '' : ' ${m.score}'}'
+          '${m.score.isEmpty ? '' : ' ${_winnerFirst(m)}'}'
           '${how == 'tiebreak' ? ' on the tie-break' : ''}'
-          '${how == 'left' ? ' (${l.name} left)' : ''}',
+          '${how == 'left' ? ' (${l.name} left)' : ''}'
+          '${how == '' && m.dropped ? ' (${l.name} lost connection)' : ''}',
         );
       }
     }
@@ -1987,6 +2041,7 @@ class BingoEngine {
       ..tLast = null
       ..tDraws = 0
       ..tPauseSince = null
+      ..forfeit = false
       ..order = []
       ..turn = 0
       ..called = []

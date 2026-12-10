@@ -363,6 +363,13 @@ class ChampMatchView {
   bool get live => state == 'playing' || state == 'tiebreak';
   bool has(String id) => (aKnown && a == id) || (bKnown && b == id);
   String? opponentOf(String id) => a == id ? b : (b == id ? a : null);
+
+  /// [score] with the winner's wins first ("2–1"), for sentences like
+  /// "You beat Ann 2–1". [score] itself is in bracket order (a–b).
+  String get winnerScore {
+    final parts = score.split('–');
+    return winner == b && parts.length == 2 ? '${parts[1]}–${parts[0]}' : score;
+  }
 }
 
 class ChampView {

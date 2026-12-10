@@ -85,8 +85,17 @@ def now():
 
 # ---------------------------------------------------------------- helpers
 
+def bad_name_char(c):
+    """Control characters and invisible text-direction marks: they can flip how
+    the rest of a line is shown, or make "Ann" and "Ann" count as different names."""
+    o = ord(c)
+    return (o <= 0x1F or 0x7F <= o <= 0x9F or o in (0x061C, 0x200E, 0x200F, 0xFEFF)
+            or 0x202A <= o <= 0x202E or 0x2066 <= o <= 0x2069)
+
+
 def clean_name(name):
-    name = " ".join(str(name or "").split())[:16]
+    name = "".join(" " if bad_name_char(c) else c for c in str(name or ""))
+    name = " ".join(name.split())[:16]
     if not name:
         raise GameError("Enter your name.")
     return name
@@ -291,6 +300,11 @@ def is_online(p):
     return not p["left"] and now() - p["seen"] < OFFLINE_AFTER
 
 
+def is_lost(p):
+    """Disconnected for longer than the grace period."""
+    return not is_online(p) and now() - p["seen"] >= OFFLINE_AFTER + OFFLINE_GRACE
+
+
 def competing(room):
     return [p for p in room["order"] if p["rank"] is None and not p["left"]]
 
@@ -383,7 +397,7 @@ def forfeit_if_disconnected(room):
     c = competing(room)
     if len(c) != 2:
         return
-    lost = [p for p in c if not is_online(p) and now() - p["seen"] >= OFFLINE_AFTER + OFFLINE_GRACE]
+    lost = [p for p in c if is_lost(p)]
     if len(lost) != 1:
         return
     loser = lost[0]
@@ -394,6 +408,7 @@ def forfeit_if_disconnected(room):
         winner["rank"], loser["rank"] = 1, 2
     else:
         winner["rank"] = sum(1 for q in room["order"] if q["rank"] is not None) + 1
+    room["forfeit"] = True
     log(room, f"{loser['name']} lost connection - {winner['name']} wins")
     log(room, "Game over!")
     touch(room)
@@ -744,7 +759,7 @@ def new_match(mid, rnd, slot, third=False):
             "state": "waiting",  # waiting | ready | playing | tiebreak | done
             "winner": None, "loser": None,
             "how": "",  # "" | bye | walkover | left | tiebreak
-            "score": "", "start_at": 0, "go": set(), "room": None,
+            "score": "", "dropped": False, "start_at": 0, "go": set(), "room": None,
             "tb_round": 0, "secret": 0, "tb_until": 0, "guesses": {}, "tb_last": None}
 
 
@@ -849,6 +864,22 @@ def champ_tick(room):
                 champ_done(room, m, m["b"] if gone_a else m["a"], "left")
                 changed = True
                 continue
+            if m["state"] != "waiting" and m["a_known"] and m["b_known"]:
+                lost_a = a is not None and is_lost(a)
+                lost_b = b is not None and is_lost(b)
+                if lost_a and lost_b:
+                    # Both lost connection: nobody goes through, so their next
+                    # opponent wins by walkover.
+                    log(room, f"{a['name']} and {b['name']} both lost connection")
+                    champ_done(room, m, None, "dropped")
+                    changed = True
+                    continue
+                if m["state"] == "tiebreak" and (lost_a or lost_b):
+                    m["dropped"] = True
+                    m["score"] = ""  # a level score isn't a result
+                    champ_done(room, m, m["b"] if lost_a else m["a"], "")
+                    changed = True
+                    continue
             if m["state"] == "playing":
                 g = m["room"]
                 tick(g)
@@ -895,7 +926,7 @@ def champ_play(room, m, a, b):
         "max_pref": 2, "start_kind": "game", "start_from": "lobby", "start_at": 0,
         "over_marked": False, "t_size": room["t_size"], "t_win": room["t_win"],
         "t_rounds": room["t_rounds"], "t_round": 0, "t_cells": [], "t_line": None,
-        "t_last": None, "t_draws": 0, "t_pause_since": None, "tour": None,
+        "t_last": None, "t_draws": 0, "t_pause_since": None, "forfeit": False, "tour": None,
         "champ": None, "is_match": True,
     }
     start_game(g, [a, b])
@@ -904,10 +935,21 @@ def champ_play(room, m, a, b):
     touch(room)
 
 
+def winner_first(m):
+    """The match score with the winner's wins first ("2–1"); m["score"] itself
+    stays in bracket order (a–b), which is what the bracket shows."""
+    parts = m["score"].split("–")
+    if m["winner"] == m["b"] and len(parts) == 2:
+        return f"{parts[1]}–{parts[0]}"
+    return m["score"]
+
+
 def champ_result(room, m):
     """A match's game just ended: a winner, or a tie-break if level."""
     a, b = by_id(room, m["a"]), by_id(room, m["b"])
-    if m["room"]["game"] == "tictactoe":
+    # A lost connection decides it; the rounds won so far aren't a result.
+    m["dropped"] = room_forfeit = m["room"].get("forfeit", False)
+    if m["room"]["game"] == "tictactoe" and not room_forfeit:
         m["score"] = f"{a['wins']}–{b['wins']}"
     if a["rank"] == b["rank"]:
         log(room, f"{a['name']} and {b['name']} are level - tie-break!")
@@ -954,9 +996,10 @@ def champ_done(room, m, winner, how):
     w, l = by_id(room, winner), by_id(room, m["loser"])
     if how in ("", "tiebreak", "left") and w is not None and l is not None:
         log(room, f"{w['name']} beat {l['name']}"
-                  + (f" {m['score']}" if m["score"] else "")
+                  + (f" {winner_first(m)}" if m["score"] else "")
                   + (" on the tie-break" if how == "tiebreak" else "")
-                  + (f" ({l['name']} left)" if how == "left" else ""))
+                  + (f" ({l['name']} left)" if how == "left" else "")
+                  + (f" ({l['name']} lost connection)" if how == "" and m["dropped"] else ""))
     if m["third"]:
         return
     nxt = champ_at(c, m["round"] + 1, m["slot"] // 2)
@@ -1146,7 +1189,7 @@ def api_create(d):
         # tic-tac-toe
         "t_size": 3, "t_win": 3, "t_rounds": TTT_DEFAULT_ROUNDS,
         "t_round": 0, "t_cells": [], "t_line": None, "t_last": None,
-        "t_draws": 0, "t_pause_since": None,
+        "t_draws": 0, "t_pause_since": None, "forfeit": False,
         "tour": None,  # set while the room's game is a tournament
         "champ": None,  # set while the room's game is a championship
         "is_match": False,  # a championship match, not a real room
@@ -1178,6 +1221,7 @@ def api_state(code, token, build=None):
     room = get_room(code)
     p = get_player(room, token)
     p["seen"] = now()
+    room["active"] = p["seen"]  # someone is still checking in, so the room isn't idle
     note_build(p, build)
     purge_waiting(room)
     tick(room)
@@ -1601,7 +1645,8 @@ def reset_game(room):
     for q in room["players"]:
         q["board"], q["rank"], q["wins"] = None, None, 0
     room.update(order=[], turn=0, called=[], calledset=set(), log=[],
-                t_round=0, t_cells=[], t_line=None, t_last=None, t_draws=0, t_pause_since=None)
+                t_round=0, t_cells=[], t_line=None, t_last=None, t_draws=0, t_pause_since=None,
+                forfeit=False)
 
 
 ACTIONS = {
