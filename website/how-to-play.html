@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to play · Backbench</title>
+  <meta name="description" content="How to host a room, join, and play Bingo, Tic-tac-toe, Tournaments and Championships in Backbench.">
+  <meta name="theme-color" content="#14121f">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="Backbench home">
+      <img src="img/icon.svg" alt="" width="34" height="34">
+      <span class="wordmark">BACK<span>BENCH</span></span>
+    </a>
+    <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="how-to-play.html" aria-current="page">How to play</a>
+      <a href="faq.html">FAQ</a>
+      <a class="cta" href="download.html">Download</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="page-head">
+    <div class="wrap">
+      <span class="eyebrow">How to play</span>
+      <h1>Everything you need to know</h1>
+      <p class="lead">Getting a room going, the rules of each game, and how tournaments and championships work.</p>
+      <nav class="toc" aria-label="On this page">
+        <a href="#start">Getting started</a>
+        <a href="#bingo">Bingo</a>
+        <a href="#tictactoe">Tic-tac-toe</a>
+        <a href="#tournament">Tournament</a>
+        <a href="#championship">Championship</a>
+        <a href="#extras">Buzz, timers and more</a>
+      </nav>
+    </div>
+  </section>
+
+  <!-- Getting started -->
+  <section id="start" class="alt">
+    <div class="wrap rules">
+      <div>
+        <h2>Getting started</h2>
+
+        <h3>If you're hosting</h3>
+        <ol>
+          <li>Make sure everyone is on <b>the same Wi-Fi</b>, or turn on your phone's <b>hotspot</b> and have everyone connect to it.</li>
+          <li>Open Backbench, type your name and tap <b>Host a room</b>.</li>
+          <li>Your room gets a <b>3-digit code</b>. Tap <b>Invite</b> to show the QR code, or <b>share the invite</b> to WhatsApp or any other app.</li>
+          <li>When someone asks to join, the <b>bell</b> at the top lights up. Tap it and <b>Accept</b> them (or decline).</li>
+          <li>Choose a game, adjust its settings, and tap <b>Start game</b>.</li>
+        </ol>
+        <p class="muted">Your phone keeps the room running in the background, with a notification while you're hosting. Keep the app open if you can: everyone's game lives on your phone.</p>
+
+        <h3>If you're joining from the app</h3>
+        <ol>
+          <li>Connect to the same Wi-Fi or the host's hotspot.</li>
+          <li>Open Backbench and type your name. The room appears under <b>Rooms nearby</b>: tap it.</li>
+          <li>Not showing up? Tap <b>Scan QR</b> and scan the host's code, or type the address shown in their room.</li>
+          <li>Wait a moment while the host lets you in. The waiting screen shows who's already inside.</li>
+        </ol>
+
+        <h3>If you're joining from a browser (iPhone, laptop)</h3>
+        <ol>
+          <li>Connect to the same Wi-Fi or the host's hotspot.</li>
+          <li>Scan the host's QR code with your camera, or type the address shown in their room (something like <b>192.168.43.1:8000</b>) into your browser.</li>
+          <li>Type your name and the 3-digit code if asked, then wait for the host to let you in.</li>
+        </ol>
+        <div class="callout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>
+          <p><b>Page won't load on an Android phone?</b> When a hotspot has no internet, Android sometimes keeps using mobile data instead. Turn off mobile data, or tap "Stay connected" when Android warns that the Wi-Fi has no internet.</p>
+        </div>
+      </div>
+
+      <div class="phone" aria-hidden="true">
+        <div class="bar"><b>BACK<span>BENCH</span></b><span class="dot"></span></div>
+        <p class="muted small center" style="margin:6px 0 0">ROOM</p>
+        <div class="center" style="font-size:3rem;font-weight:900;letter-spacing:.12em;color:var(--accent);line-height:1.1">427</div>
+        <p class="muted small center" style="margin:0 0 10px">192.168.43.1:8000</p>
+        <div class="turn-banner wait">Game: Bingo · 5×5 · BINGO</div>
+        <ul class="plist">
+          <li class="now"><span class="nm">Riya</span><span class="tag">host</span></li>
+          <li><span class="nm">Aditya</span></li>
+          <li><span class="nm">Meera</span></li>
+          <li><span class="nm">Sam</span></li>
+        </ul>
+        <div class="turn-banner" style="margin:12px 0 0">Start game</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bingo -->
+  <section id="bingo">
+    <div class="wrap rules">
+      <div>
+        <span class="eyebrow">Game · 2–30 players</span>
+        <h2>Bingo</h2>
+        <p class="lead">Everyone gets their own shuffled board of numbers. Call numbers in turn, complete lines, and be the first to cross out the whole word.</p>
+
+        <h3>How a game goes</h3>
+        <ol>
+          <li>Each player gets a board with every number from 1 up to the size of the grid (1–25 on a 5×5), in a random order.</li>
+          <li>Players take turns in a shuffled order. On <b>your turn</b>, tap any number on your board that hasn't been called, then tap <b>Call</b>.</li>
+          <li>That number is crossed off on <b>everyone's</b> board, not just yours.</li>
+          <li>Every complete line on your board crosses out <b>one letter</b> of the word above it. Lines can be rows, columns or either diagonal.</li>
+          <li>Cross out the whole word (5 lines for BINGO) and you've finished. The first three to finish take <b>1st, 2nd and 3rd place</b>, and then the game ends.</li>
+        </ol>
+        <p class="muted">If two players finish on the same call, they share the place.</p>
+
+        <h3>Strategy tip</h3>
+        <p>You call from your own board, but the number lands on everyone's. Pick numbers that help your lines more than they help anyone else's.</p>
+
+        <h3>Settings the host can change</h3>
+        <table class="settings">
+          <tr><th>Grid size</th><td>5×5 up to 10×10</td></tr>
+          <tr><th>Word</th><td>BINGO by default, or any word with one letter per row (a 6×6 grid needs a 6-letter word)</td></tr>
+          <tr><th>Time per turn</th><td>5 to 60 seconds, 10 by default. If time runs out, a random number is called for you.</td></tr>
+          <tr><th>Max players</th><td>Up to 30 (10 is best on phones)</td></tr>
+        </table>
+      </div>
+
+      <div class="phone" aria-hidden="true">
+        <div class="bar"><b>BACK<span>BENCH</span></b><span class="dot"></span></div>
+        <div class="turn-banner">Your turn · 7s</div>
+        <div class="word"><span class="done">B</span><span class="done">I</span><span class="done">N</span><span>G</span><span>O</span></div>
+        <div class="board">
+          <i class="line">7</i><i class="line">19</i><i class="line">3</i><i class="line">22</i><i class="line">11</i>
+          <i class="x">14</i><i class="line">2</i><i>25</i><i>9</i><i class="x">16</i>
+          <i>20</i><i class="x">6</i><i class="line">13</i><i>1</i><i class="sel">24</i>
+          <i class="x">10</i><i>23</i><i class="x">5</i><i class="line">18</i><i>8</i>
+          <i>21</i><i>4</i><i>15</i><i class="x">12</i><i class="line last">17</i>
+        </div>
+        <p class="muted small center" style="margin:10px 0 0">Red squares make complete lines; each one crossed a letter.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tic-tac-toe -->
+  <section id="tictactoe" class="alt">
+    <div class="wrap rules">
+      <div>
+        <span class="eyebrow">Game · 2 players</span>
+        <h2>Tic-tac-toe</h2>
+        <p class="lead">The game everyone knows, played as a match over several rounds, on a bigger board if you want a challenge.</p>
+
+        <h3>How a match goes</h3>
+        <ol>
+          <li>One player is <b style="color:var(--accent)">X</b> and the other is <b style="color:var(--hit)">O</b>. Who starts round 1 is random.</li>
+          <li>Take turns tapping an empty cell, then <b>Place</b>.</li>
+          <li>Get the required number of marks in a row (across, down or diagonally) to win the round. A full board with no line is a drawn round.</li>
+          <li>The players <b>take turns starting</b> each round. There's always an even number of rounds, so it's fair.</li>
+          <li>Whoever wins more rounds wins the match. If you've won the same number, the match is a draw.</li>
+        </ol>
+
+        <h3>Settings the host can change</h3>
+        <table class="settings">
+          <tr><th>Grid size</th><td>3×3 up to 7×7</td></tr>
+          <tr><th>Marks in a row</th><td>From 3 up to the grid size. On big grids, keep this low: needing the whole row almost always ends in a draw.</td></tr>
+          <tr><th>Rounds</th><td>2, 4, 6, 8 or 10</td></tr>
+          <tr><th>Time per turn</th><td>5 to 60 seconds, 20 by default. If time runs out, a mark is placed for you.</td></tr>
+        </table>
+      </div>
+
+      <div class="phone" aria-hidden="true">
+        <div class="bar"><b>BACK<span>BENCH</span></b><span class="dot"></span></div>
+        <div class="score"><span class="x">X · You 1</span><span class="o">Sam 1 · O</span></div>
+        <div class="turn-banner">Round 3 of 4 · your turn</div>
+        <div class="ttt">
+          <i><svg viewBox="0 0 100 100"><path d="M18 18L82 82M82 18L18 82" stroke="#ffcf3f" stroke-width="13" stroke-linecap="round" fill="none"/></svg></i>
+          <i></i>
+          <i><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="34" stroke="#ff5d73" stroke-width="12" fill="none"/></svg></i>
+          <i></i>
+          <i><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="34" stroke="#ff5d73" stroke-width="12" fill="none"/></svg></i>
+          <i></i>
+          <i><svg viewBox="0 0 100 100"><path d="M18 18L82 82M82 18L18 82" stroke="#ffcf3f" stroke-width="13" stroke-linecap="round" fill="none"/></svg></i>
+          <i></i>
+          <i></i>
+        </div>
+        <p class="muted small center" style="margin:10px 0 0">Block the diagonal!</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tournament -->
+  <section id="tournament">
+    <div class="wrap rules">
+      <div>
+        <span class="eyebrow">Mode · up to 30 players</span>
+        <h2>Tournament</h2>
+        <p class="lead">Play several games back to back. Your finishing place in each game earns points, and the player with the most points at the end wins.</p>
+
+        <h3>Setting one up</h3>
+        <ol>
+          <li>The host picks <b>Tournament</b> in the game list.</li>
+          <li>Tap <b>Add game</b> to build the queue. The same game can go in more than once, for example three rounds of Bingo and a Tic-tac-toe decider.</li>
+          <li>Each game in the queue has <b>its own settings</b>. Drag games up or down to change the order.</li>
+          <li>Every game has to fit everyone in the room, so Tic-tac-toe can only be added when there are exactly 2 players.</li>
+        </ol>
+
+        <h3>Points</h3>
+        <div class="points">
+          <div><b>10</b><span>1st</span></div>
+          <div><b>7</b><span>2nd</span></div>
+          <div><b>5</b><span>3rd</span></div>
+          <div><b>2</b><span>4th and below</span></div>
+          <div><b>0</b><span>last place*</span></div>
+        </div>
+        <ul>
+          <li>*Last place only gets 0 when there are <b>5 or more players</b>; in smaller games everyone gets something.</li>
+          <li>Tied players <b>share the higher place</b>: two players tied for 1st both get 10, and the next player is 3rd.</li>
+          <li>In Bingo, players who hadn't finished when the game ended are ranked by how many letters they'd crossed out.</li>
+        </ul>
+
+        <h3>Between games</h3>
+        <p>After each game, you'll see that game's results, which then <b>animate into the overall standings</b>, showing how many points everyone just gained. The host taps <b>Next game</b> when everyone's ready. You can check the standings at any time with the trophy button at the top.</p>
+        <p class="muted">New players can't join in the middle of a tournament; their requests wait until it's over.</p>
+      </div>
+
+      <div class="phone" aria-hidden="true">
+        <div class="bar"><b>BACK<span>BENCH</span></b><span class="dot"></span></div>
+        <div class="turn-banner wait">Standings · after game 2 of 4</div>
+        <ul class="plist">
+          <li class="now"><span class="nm">1. Meera</span><span class="muted">+10</span><b style="color:var(--accent)">17</b></li>
+          <li><span class="nm">2. Riya</span><span class="muted">+7</span><b>17</b></li>
+          <li><span class="nm">3. You</span><span class="muted">+5</span><b>15</b></li>
+          <li><span class="nm">4. Aditya</span><span class="muted">+2</span><b>9</b></li>
+          <li><span class="nm">5. Sam</span><span class="muted">+0</span><b>4</b></li>
+        </ul>
+        <div class="turn-banner" style="margin:12px 0 0">Next game: Bingo</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Championship -->
+  <section id="championship" class="alt">
+    <div class="wrap rules">
+      <div>
+        <span class="eyebrow">Mode · 2–8 players</span>
+        <h2>Championship</h2>
+        <p class="lead">A knockout bracket. Everyone plays one-on-one; win and you move on, lose and you're out. The last one standing is the champion.</p>
+
+        <h3>Setting one up</h3>
+        <ol>
+          <li>The host picks <b>Championship</b>, then the game to play and its settings. Every match uses the same game and settings.</li>
+          <li>When the host starts, everyone sees the <b>bracket</b>. Players are paired at random.</li>
+        </ol>
+
+        <h3>How it plays</h3>
+        <ul>
+          <li>All the matches in a round are played <b>at the same time</b>, so nobody waits around.</li>
+          <li>Each match starts after a <b>15-second countdown</b>. If both players tap <b>Start now</b>, it starts straight away.</li>
+          <li>A match starts as soon as both its players are known, even if other matches in the round are still going.</li>
+          <li>If the number of players isn't 2, 4 or 8, some players get a <b>bye</b> and go straight to the next round.</li>
+          <li>With 4 or more players, the two losing semi-finalists play a <b>3rd-place match</b> alongside the final.</li>
+        </ul>
+
+        <h3>Draws and tie-breaks</h3>
+        <p>A knockout needs a winner, so a drawn match goes to a <b>tie-break</b>: a secret number between 1 and 1000 is picked, and both players have 5 seconds to guess it. The closer guess wins. If you're the same distance away, you go again.</p>
+
+        <h3>Knocked out?</h3>
+        <p>You're not done. From the championship screen you can <b>watch any match that's still being played</b>, live, and even buzz the players. The bracket is always one tap away at the top.</p>
+
+        <h3>If someone leaves</h3>
+        <ul>
+          <li>Leave or lose connection during your match, and your opponent goes through.</li>
+          <li>If both players in a match drop off, nobody goes through, and their next opponent wins by walkover.</li>
+        </ul>
+        <p class="muted">At the end, the podium shows the Champion, the Runner-up and 3rd place.</p>
+      </div>
+
+      <div class="phone" aria-hidden="true">
+        <div class="bar"><b>BACK<span>BENCH</span></b><span class="dot"></span></div>
+        <div class="bracket">
+          <div class="col">
+            <div class="h">Quarter</div>
+            <div class="m"><div class="w">Riya</div><div class="l">Sam</div></div>
+            <div class="m"><div class="l">Kabir</div><div class="w">Meera</div></div>
+            <div class="m"><div class="w">You</div><div class="l">Tara</div></div>
+            <div class="m"><div class="l">Dev</div><div class="w">Aditya</div></div>
+          </div>
+          <div class="col">
+            <div class="h">Semi</div>
+            <div class="m live"><div>Riya</div><div>Meera</div></div>
+            <div class="m live"><div>You</div><div>Aditya</div></div>
+          </div>
+          <div class="col">
+            <div class="h">Final</div>
+            <div class="m"><div class="muted">TBD</div><div class="muted">TBD</div></div>
+          </div>
+        </div>
+        <div class="turn-banner" style="margin:12px 0 0">Your semi-final is live</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Extras -->
+  <section id="extras">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Buzz, timers and more</h2>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <h3>"Teacher's coming!"</h3>
+          <p class="muted">There's a buzz button next to whoever's turn it is. Tap it to <b>vibrate their phone</b> and hurry them up. The first buzz in a turn also gives them up to 5 extra seconds, but never more time than the turn allows. On iPhones, which can't vibrate from a browser, the screen shakes instead.</p>
+        </div>
+        <div class="card">
+          <h3>Turn timer</h3>
+          <p class="muted">Every turn has a time limit set by the host. Run out and the game moves for you: a random number in Bingo, a random cell in Tic-tac-toe. The game never stalls on one slow player.</p>
+        </div>
+        <div class="card">
+          <h3>Dropped off the Wi-Fi?</h3>
+          <p class="muted">If a player's phone loses the connection, their turn is skipped after a few seconds. In a two-player game, the player who's still connected wins. Reconnect quickly and you're straight back in.</p>
+        </div>
+        <div class="card">
+          <h3>After a game</h3>
+          <p class="muted">Everyone sees the results and taps <b>Back to room</b> when they're ready. If the host starts the next game before you've tapped it, you'll get a short countdown and be taken there.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-band tight">
+    <div class="wrap">
+      <div class="card">
+        <h2>Got it? Let's play.</h2>
+        <div class="btn-row">
+          <a class="btn" href="download.html">Download Backbench</a>
+          <a class="btn ghost" href="faq.html">Read the FAQ</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="Backbench home">
+      <img src="img/icon.svg" alt="" width="28" height="28">
+      <span class="wordmark" style="font-size:1rem">BACK<span>BENCH</span></span>
+    </a>
+    <nav aria-label="Footer">
+      <a href="how-to-play.html">How to play</a>
+      <a href="download.html">Download</a>
+      <a href="faq.html">FAQ</a>
+      <a href="https://github.com/itsdannydev/backbench">GitHub</a>
+    </nav>
+    <span>© <span id="year">2026</span> Backbench</span>
+  </div>
+</footer>
+<script src="js/site.js"></script>
+</body>
+</html>
